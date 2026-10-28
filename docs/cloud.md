@@ -8,18 +8,20 @@ This is a single-owner deployment. Use your own Cloudflare account and one Felic
 
 - One Worker with static dashboard assets and a once-per-minute Cron Trigger.
 - One SQLite Durable Object, `SolarStore`, holding inventory, compressed measurements, daily analysis and the collection queue.
-- One KV namespace, `OAUTH_KV`, holding OAuth clients, grants and owner sessions.
+- One D1 database, `MCP_STORAGE`, holding OAuth clients, grants and owner sessions.
 - Worker secrets `FELICITY_USER` and `FELICITY_PASS` for the owner account.
 - Variable `PUBLIC_ORIGIN`, the canonical HTTPS origin, without a trailing slash or path.
 
-The committed `wrangler.jsonc` contains a placeholder KV namespace ID. Copy it to the ignored `wrangler.local.jsonc`, replace that ID with your namespace ID and add your personal `account_id` and `vars.PUBLIC_ORIGIN`. Keep the Durable Object binding and migration intact. Do not commit your local configuration or private account data.
+The committed `wrangler.jsonc` contains a placeholder D1 database ID. Copy it to the ignored `wrangler.local.jsonc`, replace that ID with your D1 database ID and add your personal `account_id` and `vars.PUBLIC_ORIGIN`. Keep the Durable Object binding and migration intact. Do not commit your local configuration or private account data.
 
-Authenticate Wrangler through your credential manager. Inject `CLOUDFLARE_API_TOKEN` into the child process rather than saving it in a shell profile or repository. A scoped token needs permission to deploy Workers scripts and manage the selected account's Workers KV namespace; Wrangler may also need account-read permission to discover the account. Restrict the token to the account used by this deployment. No DNS permission is needed for a `workers.dev` address.
+Authenticate Wrangler through your credential manager. Inject `CLOUDFLARE_API_TOKEN` into the child process rather than saving it in a shell profile or repository. A scoped token needs permission to deploy Workers scripts and manage the selected account's D1 database; Wrangler may also need account-read permission to discover the account. Restrict the token to the account used by this deployment. No DNS permission is needed for a `workers.dev` address.
 
-Create the namespace using authenticated Wrangler:
+For a new deployment, create and initialize the D1 database using authenticated Wrangler:
 
 ```sh
-npx wrangler kv namespace create OAUTH_KV
+npx wrangler d1 create felicity-solar-storage
+# Set the returned database ID in wrangler.local.jsonc, then initialize:
+npx wrangler d1 execute MCP_STORAGE --remote --config wrangler.local.jsonc --file cloud/d1-schema.sql
 ```
 
 Supply the two Felicity secrets through your secret manager to `wrangler secret bulk --config wrangler.local.jsonc` on standard input, as a JSON object with keys `FELICITY_USER` and `FELICITY_PASS`. Do not create a plaintext credential file, include secret values in command arguments, or print the JSON. A central encrypted credential helper can launch Wrangler with the Cloudflare token and stream the Felicity object directly to its stdin. A first deployment without the Felicity secrets is safe: account data remains inaccessible and `/health` reports `ready: false`.
@@ -30,7 +32,7 @@ After configuration and secrets are in place:
 npx wrangler deploy --config wrangler.local.jsonc
 ```
 
-Check your Cloudflare plan's current [Worker limits](https://developers.cloudflare.com/workers/platform/limits/) and [Durable Object limits](https://developers.cloudflare.com/durable-objects/platform/limits/), plus KV quotas before enabling continuous collection. This project does not automatically purchase or upgrade a plan.
+Check your Cloudflare plan's current [Worker limits](https://developers.cloudflare.com/workers/platform/limits/) and [Durable Object limits](https://developers.cloudflare.com/durable-objects/platform/limits/), plus D1 quotas before enabling continuous collection. This project does not automatically purchase or upgrade a plan.
 
 ## Sign in and connect clients
 
@@ -40,11 +42,14 @@ Use `https://YOUR-CLOUD-ORIGIN/mcp` as the remote MCP URL in clients that suppor
 
 | Scope            | Access                                                                                         |
 | ---------------- | ---------------------------------------------------------------------------------------------- |
-| `solar:read`     | The 14 read-only MCP tools, including raw account telemetry and history; also widget summaries |
+| `solar:read`     | The 15 read-only MCP tools, including raw account telemetry and history; also widget summaries |
+| `solar:write` | Apply explicitly requested charging-current limits directly; prepare other settings for exact in-chat confirmation (five-minute expiry). Device actions retain owner-page approval. |
 | `widget:read`    | `/api/widget` summaries only; cannot call MCP tools                                            |
 | `offline_access` | Allows the connection to request a refresh token                                               |
 
-Access tokens expire after one hour. Refresh tokens have a 30-day maximum and a 30-day idle lifetime. Reconnect when a refresh token expires. The native sign-in flow registers its app callback, uses PKCE and keeps tokens in Keychain. Sharing a token with a WidgetKit extension requires correctly signed app and extension entitlements; an unsigned or ad-hoc build does not establish an iPhone installation.
+Access tokens last one year and clients can renew them with rotating refresh tokens. New OAuth grants and client registrations have no scheduled or idle expiry: they persist until revoked. Existing access tokens keep their issued lifetime until renewed; existing grants retain their original expiry until reauthorized once after this policy change. Revocation, deleted account data, lost client tokens or upstream account changes can still require reconnecting. Browser dashboard sessions remain valid for 30 days independently of the MCP connection. The native sign-in flow registers its app callback, uses PKCE and keeps tokens in Keychain. Sharing a token with a WidgetKit extension requires correctly signed app and extension entitlements; an unsigned or ad-hoc build does not establish an iPhone installation.
+
+Authorizations are independent even when multiple app installations share a client ID, callback and resource. Connecting Felicity Solar Controls does not revoke Felicity Solar, or vice versa. Revoking a grant still invalidates that grant's tokens.
 
 The dashboard shell and `/health` are public. Account API responses require owner sign-in or a suitable OAuth token. Never connect this service using “No authentication.”
 
@@ -68,3 +73,14 @@ npm test
 ```
 
 The cloud tests use synthetic data and exercise owner sign-in, private API access, OAuth/PKCE, token refresh, widget scope isolation, collection and the MCP protocol. After deployment, verify the actual HTTPS dashboard, authorize a remote MCP client, and check that observed cloud data continues to update while the local dashboard backend is stopped. A successful bundle or local test alone does not prove a live deployment.
+
+## Owner-approved inverter changes
+
+See the [controls workflow](../README.md#inverter-controls-cloud). Read-only grants cannot write; `solar:write` grants allow direct requested current changes and exact-plan chat-confirmed setting changes. Refresh connected app tool definitions after deployment. Confirmation relies on client behavior, not independent proof of a human interaction. Device actions still require the owner-only `/controls/review` page, signed-in owner session, same-origin request and explicit confirmation. The private Durable Object revalidates metadata, permissions, model limits, current values and measurement age before submitting one vendor command. Receipts and outcomes are retained privately. No generic vendor write RPC is exposed. API failures after submission are marked uncertain and are never automatically retried.
+
+Discovery advertises both solar scopes so clients connecting to the full MCP can request control proposals. Consent still lists both permissions separately; explicit read-only grants and existing tokens stay read-only.
+
+
+### Deployment from Blessing’s Mac
+
+Run `npm run cloud:deploy`. The helper reads the existing `cloudflare-deploy` document from the encrypted central credential store and supplies the API key and account email only to the Wrangler child process. It does not print or save credentials. The separate `cloudflare-felicity-solar` token was rejected by Cloudflare and is not used by this deployment helper. The helper uses `wrangler.local.jsonc`, preserving the existing Worker, D1 database, Durable Object, secrets, and schedule.

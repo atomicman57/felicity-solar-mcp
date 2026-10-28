@@ -3,33 +3,51 @@ import AppKit
 import SwiftUI
 import WidgetKit
 
+private final class SolarStatusPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
 @MainActor
 final class MenuBarController: NSObject, NSApplicationDelegate {
     private var item: NSStatusItem!
+    private var popover: SolarStatusPanel?
+    private var popoverHost: NSHostingController<SolarPopoverView>?
+    private var panelCard: NSHostingView<SolarMenuCard>?
     private var refreshTimer: Timer?
     private var snapshot = SolarConnection.cached
     private var failed = false
     private var fetching = false
+    private var outsideClickMonitor: Any?
+    private var localClickMonitor: Any?
     private var window: NSWindow?
     private var backend: Process?
     private var connectionWindow: NSWindow?
     private let cloudServer = NSTextField(string: "")
     private let cloudPlant = NSTextField(string: "")
     private let connectionMessage = NSTextField(wrappingLabelWithString: "")
-    private let statusLabel = NSTextField(labelWithString: "Checking grid…")
-    private let detailLabel = NSTextField(wrappingLabelWithString: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.autosaveName = "FelicitySolarGrid"
+        item.button?.target = self
+        item.button?.action = #selector(togglePopover)
+        item.button?.sendAction(on: [.leftMouseUp])
         createWindow()
         render()
-        Task { await refresh() }
+        Task { await refresh(); WidgetCenter.shared.reloadAllTimelines() }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.refresh() }
         }
     }
-    func applicationWillTerminate(_ notification: Notification) { refreshTimer?.invalidate() }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        window?.deminiaturize(nil); window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return true
+    }
+    func applicationWillTerminate(_ notification: Notification) {
+        refreshTimer?.invalidate()
+        if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
+        if let localClickMonitor { NSEvent.removeMonitor(localClickMonitor) }
+    }
     private func render() {
         let unknown = failed || snapshot.stale || snapshot.gridOn == nil
         let on = !unknown && snapshot.gridOn == true
@@ -37,7 +55,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         let label = unknown ? "Grid ?" : on ? "Grid ON" : "Grid OFF"
         if let button = item?.button {
             button.title = " " + (snapshot.battery.map { String(format: "%.0f%%", $0) } ?? "—%")
-            if !failed, let pv = snapshot.currentPvLabel { button.title += " · ☀ " + pv }
+            if !failed, snapshot.hasSolarProduction, let pv = snapshot.currentPvLabel { button.title += " · ☀ " + pv }
+            if !failed, let load = snapshot.currentLoadLabel { button.title += " · ⌂ " + load }
             button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
             let image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
                 color.setFill(); NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2)).fill(); return true
@@ -47,37 +66,51 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             button.toolTip = unknown ? "Grid status unavailable: readings are missing, stale or the dashboard is offline." : on ? "Grid electricity is available." : "Grid electricity is off."
             button.setAccessibilityLabel(label + ", battery " + button.title)
         }
-        let menu = NSMenu()
-        let heading = NSMenuItem(title: snapshot.plant, action: nil, keyEquivalent: ""); heading.isEnabled = false; menu.addItem(heading)
-        let status = NSMenuItem(title: unknown ? "Grid status unknown" : on ? "● Grid electricity is ON" : "● Grid electricity is OFF", action: nil, keyEquivalent: ""); status.isEnabled = false; menu.addItem(status)
-        for text in snapshot.gridTimingLabel.components(separatedBy: "\n") { let row = NSMenuItem(title: text, action: nil, keyEquivalent: ""); row.isEnabled = false; menu.addItem(row) }
-        if let date = snapshot.observedDate { let row = NSMenuItem(title: "Measured: " + date.formatted(date: .abbreviated, time: .shortened), action: nil, keyEquivalent: ""); row.isEnabled = false; menu.addItem(row) }
-        let readings = NSMenuItem(title: String(format: "Battery: %@   •   Solar today: %@", snapshot.battery.map { String(format: "%.0f%%", $0) } ?? "—", snapshot.todayKwh.map { String(format: "%.1f kWh", $0) } ?? "—"), action: nil, keyEquivalent: ""); readings.isEnabled = false; menu.addItem(readings)
-        if !failed, let pv = snapshot.currentPvLabel { let row = NSMenuItem(title: "Solar generating now: " + pv, action: nil, keyEquivalent: ""); row.isEnabled = false; menu.addItem(row) }
-        menu.addItem(.separator())
-        for (title, action) in [("Open dashboard", #selector(openDashboard)), ("Connection settings…", #selector(openConnection)), ("Open Felicity Solar", #selector(openApp)), ("Refresh indicator", #selector(refreshNow)), ("Quit Felicity Solar", #selector(quit))] {
-            let row = NSMenuItem(title: title, action: action, keyEquivalent: ""); row.target = self; menu.addItem(row)
+        let card = SolarMenuCard(snapshot: snapshot, failed: failed)
+        let contents = SolarPopoverView(snapshot: snapshot, failed: failed,
+            refresh: { [weak self] in self?.refreshNow() },
+            openApp: { [weak self] in self?.popover?.orderOut(nil); self?.openApp() },
+            connection: { [weak self] in self?.popover?.orderOut(nil); self?.openConnection() },
+            quit: { [weak self] in self?.quit() },
+            onSizeChange: { [weak self] size in self?.resizeStatusPanel(size) })
+        if let host = popoverHost {
+            host.rootView = contents
+        } else {
+            let host = NSHostingController(rootView: contents)
+            host.sizingOptions = [.preferredContentSize]
+            let panel = SolarStatusPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 360), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.contentViewController = host
+            panel.isFloatingPanel = true
+            panel.hidesOnDeactivate = false
+            panel.level = .popUpMenu
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.isReleasedWhenClosed = false
+            host.view.wantsLayer = true
+            host.view.layer?.cornerRadius = 14
+            host.view.layer?.masksToBounds = true
+            self.popoverHost = host; self.popover = panel
+            installDismissMonitors()
         }
-        item?.menu = menu
-        statusLabel.stringValue = label
-        statusLabel.textColor = color
-        let currentPV = !failed ? snapshot.currentPvLabel.map { "\nSolar generating now: " + $0 } ?? "" : ""
-        detailLabel.stringValue = (snapshot.battery.map { String(format: "Battery: %.0f%%", $0) } ?? "Battery: unknown") + "\n\n" + snapshot.gridTimingLabel + "\n\n" + (snapshot.todayKwh.map { String(format: "Solar today: %.1f kWh", $0) } ?? "Solar today: unknown") + currentPV
+        resizeStatusPanel(popoverHost?.view.fittingSize ?? NSSize(width: 360, height: 360))
+        panelCard?.rootView = card
+        window?.setContentSize(NSSize(width: 396, height: (panelCard?.fittingSize.height ?? 420) + 92))
 
     }
     private func createWindow() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 270), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 396, height: 510), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Felicity Solar"; window.isReleasedWhenClosed = false; window.center()
         let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 10; stack.translatesAutoresizingMaskIntoConstraints = false
-        statusLabel.font = .systemFont(ofSize: 23, weight: .bold)
-        detailLabel.font = .systemFont(ofSize: 13)
-        stack.addArrangedSubview(statusLabel); stack.addArrangedSubview(detailLabel)
+        let panel = NSHostingView(rootView: SolarMenuCard(snapshot: snapshot, failed: failed)); panel.sizingOptions = [.intrinsicContentSize]; panelCard = panel
+        stack.addArrangedSubview(panel)
         let buttons = NSStackView(); buttons.orientation = .horizontal; buttons.spacing = 10
-        buttons.addArrangedSubview(NSButton(title: "Open dashboard", target: self, action: #selector(openDashboard)))
+        buttons.addArrangedSubview(NSButton(title: "Dashboard", target: self, action: #selector(openDashboard)))
         buttons.addArrangedSubview(NSButton(title: "Refresh", target: self, action: #selector(refreshNow)))
-        buttons.addArrangedSubview(NSButton(title: "Cloud connection", target: self, action: #selector(openConnection)))
+        buttons.addArrangedSubview(NSButton(title: "Menu bar", target: self, action: #selector(showMenu)))
         stack.addArrangedSubview(buttons)
-        let note = NSTextField(wrappingLabelWithString: "Green: grid ON · Red: OFF · Gray: unknown. Times are first/last observed readings.")
+        let note = NSTextField(wrappingLabelWithString: "Battery estimates adapt to your latest readings.")
         note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor; stack.addArrangedSubview(note)
         window.contentView!.addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: window.contentView!.leadingAnchor, constant: 18), stack.trailingAnchor.constraint(equalTo: window.contentView!.trailingAnchor, constant: -18), stack.topAnchor.constraint(equalTo: window.contentView!.topAnchor, constant: 18)])
@@ -88,8 +121,48 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         do { snapshot = try await SolarConnection.fetch(); failed = false } catch { failed = true; startLocalBackendIfNeeded() }
         render(); fetching = false
     }
+    @objc private func showMenu() { togglePopover() }
+    @objc private func togglePopover() {
+        guard let panel = popover else { return }
+        if panel.isVisible { panel.orderOut(nil); return }
+        resizeStatusPanel(popoverHost?.view.fittingSize ?? NSSize(width: 360, height: 360))
+        // A nonactivating panel opens directly above the foreground app, without
+        // waiting for application activation or transient-popover dismissal events.
+        panel.orderFrontRegardless()
+        panel.makeKey()
+    }
+    private func resizeStatusPanel(_ size: CGSize) {
+        guard let panel = popover, let button = item?.button, let statusWindow = button.window else { return }
+        let screen = statusWindow.screen ?? NSScreen.main
+        guard let screen else { return }
+        let anchor = statusWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        let bounds = screen.visibleFrame
+        let width: CGFloat = 360
+        let height = min(max(1, size.height), bounds.height - 16)
+        let x = min(max(anchor.midX - width / 2, bounds.minX + 8), bounds.maxX - width - 8)
+        let y = max(bounds.minY + 8, min(anchor.minY - height - 5, bounds.maxY - height))
+        let frame = NSRect(x: x, y: y, width: width, height: height)
+        if panel.frame != frame { panel.setFrame(frame, display: panel.isVisible) }
+    }
+    private func installDismissMonitors() {
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated { self?.popover?.orderOut(nil) }
+        }
+        localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, let panel = self.popover, panel.isVisible else { return event }
+                if event.type == .keyDown {
+                    if event.keyCode == 53 { panel.orderOut(nil); return nil }
+                } else if event.window !== panel && event.window !== self.item.button?.window {
+                    panel.orderOut(nil)
+                }
+                return event
+            }
+        }
+    }
     @objc private func refreshNow() { Task { await refresh() } }
     @objc private func openDashboard() { if let url = URL(string: SolarConnection.server) { NSWorkspace.shared.open(url) } }
+    @objc private func openInverterSettings() { if let url = URL(string: SolarConnection.server + "/#settings") { NSWorkspace.shared.open(url) } }
     @objc private func openApp() { NSApp.activate(ignoringOtherApps: true); window?.makeKeyAndOrderFront(nil) }
     @objc private func quit() { NSApp.terminate(nil) }
     @objc private func openConnection() {

@@ -1,6 +1,6 @@
 # Felicity Solar Data MCP
 
-An independent, MIT-licensed, read-only MCP server for the Felicity Solar Shine cloud. Ask your assistant about grid availability, solar generation, battery health, consumption, alarms and historical patterns.
+An independent, MIT-licensed MCP server for the Felicity Solar Shine cloud. Ask your assistant about grid availability, solar generation, battery health, consumption, alarms and historical patterns. Cloud deployments also support owner-approved inverter controls.
 
 Supports inverters, batteries and every device type returned by your account. Raw telemetry is preserved instead of reducing devices to a fixed set of battery properties. This is an unofficial integration, not a Felicity Solar product.
 
@@ -22,6 +22,19 @@ Supports inverters, batteries and every device type returned by your account. Ra
 | `get_alarm_summary`    | Grouped plant alarms with date filters                                              |
 | `get_daily_analysis`   | Grid hours, PV energy/peak, peak duration, battery minimum and energy totals        |
 | `get_grid_patterns`    | Daily/week totals, weekday/hour probability map, best PV day and likely next window |
+
+## Inverter controls (cloud)
+
+Read-only connections expose telemetry and `get_inverter_settings`. A cloud OAuth connection explicitly granted `solar:write` additionally exposes `set_charging_current`, `prepare_inverter_change`, `confirm_inverter_change` and `get_inverter_change_status`.
+
+Supported settings are `max_charging_current`, `max_grid_charging_current`, `charging_priority` and `output_priority`. Current limits and priority choices are read from each inverter's vendor metadata and account permissions. Grid charging cannot exceed total charging; complex or unknown formats fail closed. Current limits apply to each inverter, so shared battery banks require considering combined current and the battery/BMS rating.
+
+1. Reconnect a cloud MCP client requesting `solar:read solar:write offline_access` and approve the write permission. Existing tokens remain read-only; refreshing a token does not add permission. Widgets stay read-only.
+2. Ask the client to read the inverter settings, then prepare one exact change, for example grid charging current to 40 A on a specified inverter.
+3. For an explicitly requested total or grid charging-current limit, the client can call `set_charging_current` directly, with no separate approval link. For other editable settings, the client shows the prepared device, setting, before/after values and units, asks for a subsequent explicit confirmation, then calls `confirm_inverter_change` with those exact values. Proposals expire after five minutes. Device actions (including reset, shutdown and clearing records) still require you to open the review URL, sign in if needed, and click **Apply inverter change** yourself; clients must never submit that page on your behalf. The page remains an optional fallback for ordinary settings.
+4. Ask for change status. A submission receipt is not success: status separates pending, device rejection, acknowledgment, and a matching fresh read-back. Stale values never count as verified.
+
+Each plan submits at most once, checks the previous value and current limits again, and records the outcome in private cloud storage. Ambiguous/time-out submissions are not automatically retried. No live inverter changes are made by the test suite. The direct and chat-confirmation tools are cloud-only; local clients retain their dashboard approval workflow. Chat confirmation relies on the trusted client's conversation and permissions: the server validates the exact plan and `confirmed: true`, but cannot independently prove a human clicked a ChatGPT prompt. ChatGPT may still ask for its own write-tool permission. Refresh the connected app's tool definitions after deployment to discover new tools.
 
 ## Install
 
@@ -86,7 +99,7 @@ It listens at `http://127.0.0.1:4318/mcp` (`FELICITY_MCP_PORT` overrides the por
 
 All fields returned by the supported read endpoints are retained, except authentication material. Plant/device lists automatically follow pagination. Measurement rows and alarms expose pagination so clients can retrieve every page. Charts accept historical dates: use consecutive date/month queries to retrieve all history the provider retains. `get_grid_patterns` accepts up to 31 days per call; longer history is retrieved in adjacent ranges. The server does not automatically download your entire account history at installation.
 
-Some fields may be missing, unsupported or restricted by your model/account. Nulls and missing reports are unknown, not zero. No inverter configuration, reset, deletion, alarm acknowledgement or remote-control tools are exposed.
+Some fields may be missing, unsupported or restricted by your model/account. Nulls and missing reports are unknown, not zero. Cloud inverter controls require separate write permission. Requested charging-current limits can be applied directly; other settings require confirmation and device actions retain owner-page review. Arbitrary vendor commands are not exposed.
 
 ## Measurement and analysis limits
 
@@ -114,3 +127,12 @@ Tests cover credential filtering, fleet pagination, concurrent authentication an
 Thanks to [RicardoSantos/mcp-fsolar](https://github.com/RicardoSantos/mcp-fsolar) for demonstrating Felicity battery data through MCP. This project has its own implementation and broader plant/inverter/grid/history tools. The login encryption key is Felicity's public cloud key, not a user secret.
 
 Contributions for additional read endpoints, device models, sampling cadences and timezones are welcome.
+
+
+### Inverter settings and charging current
+
+Open **Settings** in the dashboard. Everyday editable controls appear first; **Show more** reveals additional controls, and search/categories cover every currently editable setting. Locked and inapplicable fields are hidden. Select an inverter, choose **Change**, then review the exact device and before/after values before confirming. Commands are sent once; uncertain submissions are never automatically retried. Check status for device acknowledgment and fresh matching read-back.
+
+The charging summary shows measured DC amps per battery and total, BMS-reported maximum current per battery and total, and configured inverter charging limits. Missing/stale telemetry and incomplete totals remain unknown. BMS limits are readings, not writable inverter controls.
+
+MCP exposes `get_inverter_settings`, `prepare_inverter_change`, `get_inverter_change_status`, and `get_battery_charging`. Use a setting key returned by the read tool; stable charging/priority aliases remain supported. Numeric values use displayed units; schedules use `HH:MM`. Hosted MCP adds direct `set_charging_current` and exact-plan `confirm_inverter_change` tools. Preparation also returns an owner review URL as a fallback (required for device actions). Local MCP uses the local dashboard for review; restart the MCP connection after updating. Hosted MCP requires deployment of the Worker and may require refreshing the client's cached tool definitions.
