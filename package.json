@@ -1,7 +1,7 @@
 {
   "name": "felicity-solar-data-mcp",
   "version": "0.1.0",
-  "description": "Read-only MCP for Felicity Solar plants, inverters, batteries, grid and history",
+  "description": "MCP for Felicity Solar data and owner-approved inverter controls",
   "license": "MIT",
   "type": "module",
   "bin": {
@@ -14,7 +14,8 @@
     "start": "node src/server.mjs",
     "test": "node --test tests/*.test.mjs",
     "cloud:build": "wrangler deploy --dry-run --outdir local/cloud-build",
-    "pretest": "npm run cloud:build"
+    "pretest": "npm run cloud:build",
+    "cloud:deploy": "python3 scripts/deploy-cloud.py"
   },
   "files": [
     "src",

@@ -1,12 +1,21 @@
+import {makeCloudSessionCache} from "./client-session.mjs";
+import {supplySummary} from './public/supply.js';
+import { InverterControls, readSettings } from "../src/controls.mjs";
 import { DurableObject } from "cloudflare:workers";
 import { FelicityClient } from "../src/client.mjs";
 import {
   normalize,
   summarize,
+  summarizeHistory,
   analyze,
   normalizeLiveSnapshots,
 } from "../src/analytics.mjs";
 import publicKey from "../src/public-key.pem";
+import { widgetLoads } from "../src/widget-loads.mjs";
+import { batteryCharge } from "../src/battery-charge.mjs";
+import { batteryRuntime } from "../src/battery-runtime.mjs";
+import { gridTiming } from "../src/grid-timing.mjs";
+import { historyDates } from "../src/history-range.mjs";
 
 const today = () =>
   new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
@@ -56,13 +65,23 @@ export class SolarStore extends DurableObject {
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS login_limits (key TEXT PRIMARY KEY, window INTEGER, count INTEGER)",
     );
-    this.client = new FelicityClient({
-      user: env.FELICITY_USER,
-      pass: env.FELICITY_PASS,
-      publicKey,
-      timeZone: "Africa/Lagos",
+    const sessionCache=makeCloudSessionCache(env,k=>this.get(k),(k,v)=>this.put(k,v));
+    const options={user:env.FELICITY_USER,pass:env.FELICITY_PASS,publicKey,timeZone:"Africa/Lagos",sessionCache};
+    this.client = new FelicityClient(options);
+    this.collectorClient = new FelicityClient({...options,retryRateLimits:false});
+    this.seedClientInventory();
+    this.controls = new InverterControls(this.client, {
+      get: (k) => this.get(k), put: (k,v) => this.put(k,v),
     });
     this.analysisCache = new Map();
+  }
+  seedClientInventory() {
+    if (!this.get("inventoryAt") || Date.now()-this.get("inventoryAt")>=3600000) return;
+    const at=Date.now();
+    for(const client of [this.client,this.collectorClient]) {
+      client.cache.set("plants",{at,value:this.plants()});
+      client.cache.set("devices:undefined",{at,value:this.devices()});
+    }
   }
   get(k, fallback = null) {
     const r = this.sql
@@ -72,7 +91,7 @@ export class SolarStore extends DurableObject {
   }
   put(k, v) {
     this.sql.exec(
-      "INSERT OR REPLACE INTO state VALUES(?,?)",
+      "INSERT INTO state VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE state.value!=excluded.value",
       k,
       JSON.stringify(v),
     );
@@ -92,9 +111,9 @@ export class SolarStore extends DurableObject {
   devices() {
     return this.get("devices", { items: [], complete: true });
   }
-  enqueue(n = 30) {
-    for (const p of this.plants().items)
-      for (const d of dates(n)) {
+  enqueue(n = 30, end = today(), plant) {
+    for (const p of this.plants().items.filter(p=>!plant||String(p.id)===plant))
+      for (const d of dates(n,end)) {
         const exists = this.sql
           .exec("SELECT 1 FROM daily WHERE plant=? AND date=?", String(p.id), d)
           .toArray().length;
@@ -129,27 +148,47 @@ export class SolarStore extends DurableObject {
     }
   }
   async collectInner() {
+    const started=Date.now();
+    const budget=new AbortController();
+    const timer=setTimeout(()=>budget.abort(new DOMException("Collection deadline exceeded", "TimeoutError")),18000);
+    this.collectorClient.abortSignal=budget.signal;
+    const client=this.collectorClient;
+    let snapshotSuccesses=0,snapshotFailures=0;
+    const snapshotFailureKinds={};
+    this.seedClientInventory();
     try {
       // Refresh inventory hourly. All device types are kept, including complete battery fields.
       if (
         !this.get("inventoryAt") ||
         Date.now() - this.get("inventoryAt") > 3600000
       ) {
-        this.put("plants", await this.client.plants());
-        this.put("devices", await this.client.devices());
+        this.put("plants", await client.plants());
+        this.put("devices", await client.devices());
         this.put("inventoryAt", Date.now());
         this.enqueue(30);
+        this.seedClientInventory();
       }
       const snapshots = [];
-      for (const d of this.devices().items) {
+      const fleet=this.devices().items;
+      const offset=this.get("collectorOffset",0)%Math.max(1,fleet.length);
+      const ordered=[...fleet.slice(offset),...fleet.slice(0,offset)];
+      let attempted=0;
+      for (const d of ordered) {
+        if (client.abortSignal.aborted) break;
+        attempted++;
         try {
-          const v = await this.client.snapshot(d.deviceSn);
+          const v = await client.snapshot(d.deviceSn);
           await this.saveSnapshot(v);
+          snapshotSuccesses++;
           snapshots.push(v);
-        } catch {
+        } catch (error) {
+          snapshotFailures++;
+          const kind=["TypeError","TimeoutError","AbortError"].includes(error?.name)?error.name:"Error";
+          snapshotFailureKinds[kind]=(snapshotFailureKinds[kind]||0)+1;
           snapshots.push({ device: d, snapshot: null });
         }
       }
+      this.put("collectorOffset",(offset+attempted)%Math.max(1,fleet.length));
       for (const p of this.plants().items) {
         const id = String(p.id);
         const list = snapshots
@@ -181,13 +220,13 @@ export class SolarStore extends DurableObject {
       const job = this.sql
         .exec("SELECT * FROM pending ORDER BY attempts,priority,date LIMIT 1")
         .toArray()[0];
-      if (job) {
+      if (job && !client.abortSignal.aborted && Date.now()-started<12000) {
         try {
-          const power = await this.client.chart({
+          const power = await client.chart({
               plantId: job.plant,
               date: job.date,
             }),
-            soc = await this.client.chart({
+            soc = await client.chart({
               plantId: job.plant,
               date: job.date,
               kind: "soc",
@@ -197,7 +236,7 @@ export class SolarStore extends DurableObject {
             (d) => String(d.plantId) === job.plant && d.deviceType === "OG",
           ))
             volts.push(
-              await this.client.chart({
+              await client.chart({
                 deviceSn: d.deviceSn,
                 date: job.date,
                 fields: ["acRInVolt", "devTempMin"],
@@ -225,14 +264,18 @@ export class SolarStore extends DurableObject {
         }
       }
       this.put("lastSync", new Date().toISOString());
-      this.put("error", null);
-      return { ok: true };
+      this.put("error", snapshotFailures || client.abortSignal.aborted ? "Some readings were not refreshed; cached measurements are retained." : null);
+      return { ok: true, budgetLimited:client.abortSignal.aborted };
     } catch {
       this.put(
         "error",
         "Cloud collection failed. Check the configured solar login and provider availability.",
       );
       return { ok: false };
+    } finally {
+      clearTimeout(timer);
+      this.put("collectorStats",{at:new Date().toISOString(),durationMs:Date.now()-started,budgetLimited:client.abortSignal.aborted,snapshotSuccesses,snapshotFailures,snapshotFailureKinds});
+      client.abortSignal=null;
     }
   }
   async rpc(method, args) {
@@ -278,7 +321,7 @@ export class SolarStore extends DurableObject {
   async dashboard(plant, n = 30, end = today()) {
     const p = this.plants().items.find((p) => String(p.id) === plant);
     if (!p) throw new Error("Select an accessible plant.");
-    const key = plant + ":" + n + ":" + end,
+    const key = "generator-solar-bracketed-v2:" + plant + ":" + n + ":" + end,
       revision = this.get("dailyRevision"),
       cached = this.analysisCache.get(key);
     let result;
@@ -289,15 +332,21 @@ export class SolarStore extends DurableObject {
     )
       result = cached.result;
     else {
-      const days = [];
-      for (const date of dates(n, end)) {
+      const records = [];
+      for (const date of dates(n+1, end)) {
         const row = this.sql
           .exec("SELECT data FROM daily WHERE plant=? AND date=?", plant, date)
           .toArray()[0];
         const stored = row ? await unpack(row.data) : null;
-        days.push(summarize(date, stored?.samples || [], stored?.pvKwh));
+        records.push({date, samples:stored?.samples || [], pvKwh:stored?.pvKwh});
       }
-      result = analyze(days);
+      const days = summarizeHistory(records,new Date(),{plantId:plant}).slice(1);
+      const predictionDays = [];
+      for (const row of this.sql.exec("SELECT data FROM daily WHERE plant=? ORDER BY date DESC LIMIT 90", plant).toArray()) {
+        const stored = await unpack(row.data);
+        if (stored) predictionDays.push(summarize(stored.date, stored.samples || [], stored.pvKwh, new Date(), {plantId:plant}));
+      }
+      result = analyze(days, new Date(), predictionDays);
       this.analysisCache.set(key, { revision, at: Date.now(), result });
       if (this.analysisCache.size > 4)
         this.analysisCache.delete(this.analysisCache.keys().next().value);
@@ -305,13 +354,31 @@ export class SolarStore extends DurableObject {
     const days = result.days.map((d) => ({ ...d }));
     const current = this.get("current:" + plant),
       timing = this.get("timing:" + plant, {});
+    const devices=this.devices().items.filter(d=>String(d.plantId)===plant);
+    const loads=widgetLoads(devices,devices.map(device=>this.get("snapshot:"+device.deviceSn)));
+    let latestSamples=days.flatMap(d=>d.samples);
+    if(end!==today()){
+      latestSamples=[];
+      for(const row of this.sql.exec("SELECT data FROM daily WHERE plant=? ORDER BY date DESC LIMIT 30",plant).toArray()){
+        const record=await unpack(row.data);
+        latestSamples=record?.samples??[];
+        if(latestSamples.some(s=>s.gridOn===true))break;
+      }
+    }
+    const historicalTiming=gridTiming(latestSamples,current);
+    const lastGridAt=timing.lastGridAt??historicalTiming.lastSeenOnAt;
+    const gridOnSince=timing.gridOnSince??historicalTiming.onSince;
     return {
+      batteryCharge:batteryCharge(devices,devices.map(device=>this.get("snapshot:"+device.deviceSn))),
+      batteryRuntime:batteryRuntime(devices,devices.map(device=>this.get("snapshot:"+device.deviceSn))),
+      inverterLoads:loads.inverterLoads,
+      lastGridAt,
       plant: { id: plant, name: p.plantName },
       updated: this.get("lastSync"),
       devices: this.devices().items.filter((d) => String(d.plantId) === plant),
       ...result,
       days,
-      current: current ? { ...current, ...timing } : null,
+      current: current ? { ...current, ...timing,lastGridAt,gridOnSince,load:loads.loadWatts } : null,
       range: {
         days: n,
         start: days[0]?.date,
@@ -327,7 +394,12 @@ export class SolarStore extends DurableObject {
     const d = await this.dashboard(plant, 30),
       day = d.days.find((x) => x.date === today()),
       v = d.current;
+    const loads = widgetLoads(d.devices, d.devices.map(device => this.get("snapshot:" + device.deviceSn)));
     return {
+      ...loads,
+      supply:supplySummary(d),
+      batteryRuntime:d.batteryRuntime,
+      batteryCharge:d.batteryCharge,
       plant: d.plant.name,
       updated: d.updated,
       gridOn: v?.gridOn ?? null,
@@ -353,6 +425,17 @@ export class SolarStore extends DurableObject {
     try {
       if (u.pathname === "/collect" && req.method === "POST")
         return json(await this.collect());
+      if (u.pathname === "/control" && req.method === "POST") {
+        const {action, args} = await req.json();
+        if (action === "read") return json(await readSettings(this.client,args.deviceSn));
+        if (action === "prepare") return json(await this.controls.prepare(args));
+        if (action === "setChargingCurrent") return json(await this.controls.setChargingCurrent(args));
+        if (action === "confirmChange") return json(await this.controls.confirmChange(args));
+        if (action === "review") return json(this.controls.review(args.changeId));
+        if (action === "apply") return json(await this.controls.apply(args.changeId));
+        if (action === "status") return json(await this.controls.status(args.changeId));
+        return json({error:"Unknown control action"},400);
+      }
       if (u.pathname === "/rpc" && req.method === "POST") {
         const b = await req.json();
         return json(await this.rpc(b.method, b.args || []));
@@ -399,12 +482,15 @@ export class SolarStore extends DurableObject {
             total: pending + completed,
             error: this.get("error"),
             lastSync: this.get("lastSync"),
+            collector: this.get("collectorStats"),
           },
         });
       }
       if (u.pathname === "/sync" && req.method === "POST") {
         const b = await req.json();
-        this.enqueue(Math.max(1, Math.min(180, Number(b.days) || 30)));
+        const requested=historyDates({...b,days:Number(b.days)||30},today());
+        if(b.plant&&!this.plants().items.some(p=>String(p.id)===b.plant))throw new Error("Select an accessible plant.");
+        this.enqueue(requested.length,requested.at(-1),b.plant);
         return json({ started: true });
       }
       if (u.pathname === "/import" && req.method === "POST") {
@@ -433,8 +519,10 @@ export class SolarStore extends DurableObject {
         return json({ imported: b.days.length });
       }
       if (u.pathname === "/widget") return json(await this.widget(plant));
-      if (u.pathname === "/dashboard")
-        return json(await this.dashboard(plant, days));
+      if (u.pathname === "/dashboard") {
+        const requested=historyDates({days:Number(u.searchParams.get("days"))||30,...(u.searchParams.has("start")?{start:u.searchParams.get("start"),end:u.searchParams.get("end")}:{})},today());
+        return json(await this.dashboard(plant,requested.length,requested.at(-1)));
+      }
       if (u.pathname === "/patterns") {
         const start = u.searchParams.get("start"),
           end = u.searchParams.get("end"),

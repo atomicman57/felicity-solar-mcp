@@ -1,3 +1,5 @@
+import {sourceSamples, generatorUsage, sourceNote} from './generator.mjs';
+import {predictPower} from './prediction.mjs';
 export const finite = (v) =>
   v === null || v === undefined || v === ""
     ? null
@@ -44,6 +46,7 @@ export function normalizeLiveSnapshots(snapshots, now = new Date()) {
     date: wall.slice(0, 10),
     time: wall.slice(11, 16),
     observedAt: latest.observed.toISOString(),
+    sourceCoverage:{pv:parsed.length>0&&parsed.every(s=>s.fresh&&finite(s.raw?.pvTotalPower)!==null),grid:parsed.length>0&&parsed.every(s=>s.fresh&&finite(s.raw?.acTtlInpower)!==null)},
     pv: sum("pvTotalPower"),
     load: sum("acTotalOutActPower"),
     grid: sum("acTtlInpower"),
@@ -108,7 +111,8 @@ export function normalize(date, power, soc, voltages = []) {
     };
   });
 }
-export function summarize(date, samples, reportedKwh, now = new Date()) {
+export function summarize(date, samples, reportedKwh, now = new Date(), {plantId, prior} = {}) {
+  samples = sourceSamples(date, samples, plantId, prior, now);
   const today = now.toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" }),
     current = now
       .toLocaleTimeString("en-GB", { timeZone: "Africa/Lagos", hour12: false })
@@ -180,6 +184,8 @@ export function summarize(date, samples, reportedKwh, now = new Date()) {
     chargeKwh,
     dischargeKwh,
     gridHours,
+    ...generatorUsage(valid, limit),
+    sourceNote: sourceNote(date, plantId),
     gridKnownHours,
     coverageHours,
     lowHours,
@@ -191,7 +197,7 @@ export function summarize(date, samples, reportedKwh, now = new Date()) {
     samples,
   };
 }
-export function analyze(days, now = new Date()) {
+export function analyze(days, now = new Date(), predictionDays = days) {
   const heat = Array.from({ length: 7 }, () =>
     Array.from({ length: 24 }, () => ({ on: 0, total: 0, days: new Set() })),
   );
@@ -211,18 +217,7 @@ export function analyze(days, now = new Date()) {
       days: c.days.size,
     })),
   );
-  const forecast = [];
-  const base = new Date(
-    Math.floor(now.getTime() / 3600000) * 3600000 + 3600000,
-  );
-  for (let i = 0; i < 24; i++) {
-    const t = new Date(base.getTime() + i * 3600000);
-    const local = new Date(t.getTime() + 3600000),
-      c = heatmap[local.getUTCDay()][local.getUTCHours()];
-    forecast.push({ at: t.toISOString(), hour: local.getUTCHours(), ...c });
-  }
-  const next =
-    forecast.find((c) => c.days >= 3 && c.probability >= 0.6) ?? null;
+ const {forecast,next,prediction}=predictPower(predictionDays,now);
   const best = days
     .filter((d) => d.coverageHours > 0 && d.pvKwh !== null)
     .reduce((a, b) => (!a || b.pvKwh > a.pvKwh ? b : a), null);
@@ -253,6 +248,7 @@ export function analyze(days, now = new Date()) {
     heatmap,
     forecast,
     next,
+    prediction,
     best: best
       ? {
           date: best.date,
@@ -263,4 +259,16 @@ export function analyze(days, now = new Date()) {
     lowest: lowest ? { date: lowest.date, ...lowest.lowest } : null,
     weeks,
   };
+}
+
+export function summarizeHistory(records, now=new Date(), {plantId}={}) {
+ let prior=null, previousDate=null;
+ return [...records].sort((a,b)=>a.date.localeCompare(b.date)).map(record=>{
+  if(previousDate && Date.parse(record.date+'T00:00:00Z')-Date.parse(previousDate+'T00:00:00Z')!==86400000)prior=null;
+  const day=summarize(record.date,record.samples??[],record.pvKwh,now,{plantId,prior});
+  const last=day.samples.at(-1);
+  prior=last ? {...last.generatorContext,generatorOn:last.minute===1435&&last.generatorOn===true} : null;
+  previousDate=record.date;
+  return day;
+ });
 }

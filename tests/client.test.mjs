@@ -72,7 +72,7 @@ test("Actual MCP handshake exposes only read tools and propagates failures", asy
   await c.connect(a);
   try {
     const tools = await c.listTools();
-    assert.equal(tools.tools.length, 14);
+    assert.equal(tools.tools.length, 16);
     assert.ok(tools.tools.every((x) => x.annotations.readOnlyHint));
     const r = await c.callTool({ name: "list_plants", arguments: {} });
     assert.ok(!r.content[0].text.includes("password"));

@@ -15,9 +15,13 @@
     "bindings": [{ "name": "SOLAR_STORE", "class_name": "SolarStore" }],
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SolarStore"] }],
-  "kv_namespaces": [
-    { "binding": "OAUTH_KV", "id": "00000000000000000000000000000000" },
-  ],
+  "d1_databases": [
+  {
+    "binding": "MCP_STORAGE",
+    "database_name": "felicity-solar-storage",
+    "database_id": "00000000-0000-0000-0000-000000000000"
+  }
+],
   "triggers": { "crons": ["* * * * *"] },
   "observability": { "enabled": false },
 }

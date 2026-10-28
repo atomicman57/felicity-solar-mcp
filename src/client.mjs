@@ -24,8 +24,14 @@ export class FelicityClient {
     fetcher = (...args) => fetch(...args),
     timeZone = process.env.FELICITY_TIMEZONE || "Africa/Lagos",
     publicKey,
+    sessionCache = null,
+    retryRateLimits = true,
   } = {}) {
     this.publicKey = publicKey;
+    this.sessionCache = sessionCache;
+    this.sessionChecked = false;
+    this.retryRateLimits = retryRateLimits;
+    this.abortSignal = null;
     this.user = user;
     this.pass = pass;
     this.fetcher = fetcher;
@@ -43,14 +49,20 @@ export class FelicityClient {
   async request(
     endpoint,
     body,
-    { method = "POST", login = false, retry = 0 } = {},
+    { method = "POST", login = false, retry = 0, allowRetry = true } = {},
   ) {
+    const signal = this.abortSignal;
+    if (signal?.aborted) throw signal.reason || new DOMException("Collection deadline exceeded", "TimeoutError");
     if (!login) await this.authenticate();
     const job = this.queue.then(async () => {
       await new Promise((r) =>
         setTimeout(r, Math.max(0, 700 - (Date.now() - this.last))),
       );
+      if (signal?.aborted) throw signal.reason || new DOMException("Collection deadline exceeded", "TimeoutError");
       this.last = Date.now();
+      const timeout = signal ? null : new AbortController();
+      const timer = timeout ? setTimeout(()=>timeout.abort(new DOMException("Provider request timed out", "TimeoutError")),30000) : null;
+      try {
       const response = await this.fetcher(
         "https://shine-api.felicitysolar.com" + endpoint,
         {
@@ -63,20 +75,24 @@ export class FelicityClient {
             ...(!login ? { Authorization: this.token } : {}),
           },
           ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}),
-          signal: AbortSignal.timeout(30000),
+          signal: signal || timeout.signal,
         },
       );
       if (!response.ok) throw new Error(`Felicity HTTP ${response.status}`);
-      return response.json();
+      return await response.json();
+      } finally { if(timer!==null)clearTimeout(timer); }
     });
     this.queue = job.catch(() => {});
     const result = await job;
     if (result.code !== 200) {
-      if (!login && retry === 0 && [401, 403].includes(result.code)) {
+      if (allowRetry && !login && retry === 0 && [401, 403].includes(result.code)) {
         this.token = null;
-        return this.request(endpoint, body, { method, retry: 1 });
+        this.expiry = 0;
+        this.sessionChecked = true;
+        await this.sessionCache?.save(null).catch(()=>{});
+        return this.request(endpoint, body, { method, retry: 1, allowRetry });
       }
-      if (retry < 3 && /frequen|too many/i.test(result.message || "")) {
+      if (allowRetry && this.retryRateLimits && retry < 3 && /frequen|too many/i.test(result.message || "")) {
         await new Promise((r) => setTimeout(r, 3000 * 2 ** retry));
         return this.request(endpoint, body, {
           method,
@@ -95,6 +111,13 @@ export class FelicityClient {
     if (this.token && Date.now() < this.expiry) return;
     if (this.authJob) return this.authJob;
     this.authJob = (async () => {
+      if (!this.sessionChecked && this.sessionCache) {
+        this.sessionChecked = true;
+        const saved = await this.sessionCache.load().catch(()=>null);
+        if (typeof saved?.token === "string" && saved.expiry > Date.now()+60000) {
+          this.token=saved.token;this.expiry=saved.expiry;return;
+        }
+      }
       if (!this.user || !this.pass)
         throw new Error(
           "Configure FELICITY_USER and FELICITY_PASS using a secret manager.",
@@ -118,6 +141,7 @@ export class FelicityClient {
         throw new Error("No session returned by Felicity.");
       this.token = d.token;
       this.expiry = Date.now() + 5 * 3600000;
+      await this.sessionCache?.save({token:this.token,expiry:this.expiry}).catch(()=>{});
     })();
     try {
       await this.authJob;
@@ -212,8 +236,9 @@ export class FelicityClient {
     kind = "power",
     fields = [],
   }) {
-    if (plantId) await this.plant(plantId);
-    else await this.device(deviceSn);
+    if (plantId) {
+      if (!(await this.plants()).items.some(p=>String(p.id)===String(plantId))) throw new Error("Plant is not accessible to this account.");
+    } else await this.device(deviceSn);
     const body = {
       ...(plantId ? { plantId } : { deviceSn }),
       chartScope: plantId ? 1 : 0,

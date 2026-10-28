@@ -2,9 +2,10 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import http from "node:http";
+import {localControls} from "./local-controls.mjs";
 import { fileURLToPath } from "node:url";
-import { createServer } from "./tools.mjs";
-export { createServer } from "./tools.mjs";
+import { createServer } from "./control-tools.mjs";
+export { createServer } from "./control-tools.mjs";
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   if (process.argv.includes("--http")) {
     const port = Number(process.env.FELICITY_MCP_PORT || 4318);
@@ -25,7 +26,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
           res.end();
           return;
         }
-        const server = createServer();
+        const server = createServer(undefined,{},localControls());
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: undefined,
           enableJsonResponse: true,
@@ -45,5 +46,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       .listen(port, "127.0.0.1", () =>
         console.error("Felicity MCP listening on loopback port " + port),
       );
-  } else await createServer().connect(new StdioServerTransport());
+  } else await createServer(undefined,{},localControls()).connect(new StdioServerTransport());
 }
