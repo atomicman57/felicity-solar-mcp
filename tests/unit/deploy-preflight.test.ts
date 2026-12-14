@@ -1,5 +1,5 @@
-import { describe, expect, test, vi } from "vitest";
-import { checkNoUtilitySecret } from "../../scripts/deploy-preflight.js";
+import { describe, expect, test } from "vitest";
+import { checkNoUtilitySecret, listWorkerSecrets } from "../../scripts/deploy-preflight.js";
 describe("deploy preflight (no real Wrangler calls)", () => {
   test("allows a configured Worker secret by name only", () => {
     expect(() =>
@@ -25,10 +25,37 @@ describe("deploy preflight (no real Wrangler calls)", () => {
       }),
     ).toThrow("Cannot verify Worker secret names");
   });
-  test("only the explicit opt-out bypasses verification", () => {
-    const listSecrets = vi.fn(() => []);
-    checkNoUtilitySecret({ none: "1", listSecrets });
-    expect(listSecrets).not.toHaveBeenCalled();
-    expect(() => checkNoUtilitySecret({ none: "true", listSecrets })).toThrow("Deployment blocked");
+});
+
+test("deployment wrapper enforces the explicit flag and gates subprocesses offline", async () => {
+  const { execFileSync } = await import("node:child_process");
+  expect(() =>
+    execFileSync("python3", ["tests/helpers/deploy_cloud_test.py"], {
+      stdio: "pipe",
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+    }),
+  ).not.toThrow();
+});
+
+test("Wrangler names are requested as JSON and parsed before validation", () => {
+  checkNoUtilitySecret({
+    listSecrets: () =>
+      listWorkerSecrets((args) => {
+        expect(args).toEqual([
+          "node_modules/wrangler/bin/wrangler.js",
+          "secret",
+          "list",
+          "--format",
+          "json",
+          "--config",
+          "wrangler.local.jsonc",
+        ]);
+        return JSON.stringify([{ name: "FELICITY_NO_UTILITY_DAYS" }]);
+      }),
   });
+  expect(() =>
+    checkNoUtilitySecret({
+      listSecrets: () => listWorkerSecrets(() => "private malformed output"),
+    }),
+  ).toThrow("Cannot verify Worker secret names");
 });
