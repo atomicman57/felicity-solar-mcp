@@ -14,7 +14,7 @@
     "start": "node dist/node/server.js",
     "test": "vitest run",
     "cloud:build": "npm run build:browser && wrangler deploy --dry-run --outdir local/cloud-build",
-    "cloud:deploy": "npm run build:browser && python3 scripts/deploy-cloud.py",
+    "cloud:deploy": "python3 scripts/deploy-cloud.py",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
