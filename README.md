@@ -2,6 +2,16 @@
 
 An independent, MIT-licensed MCP server for the Felicity Solar Shine cloud. Ask your assistant about grid availability, solar generation, battery health, consumption, alarms and historical patterns. Cloud deployments also support owner-approved inverter controls.
 
+![Offline Felicity Solar MCP demo listing 16 tools and calling list_plants against fake data](docs/media/offline-demo.gif)
+
+Local fixture demo: the real MCP server with fake data, no provider connection or credentials.
+
+![MCP Inspector listing 16 Felicity Solar tools from the local fixture server](docs/media/inspector-tools.png)
+
+![MCP Inspector result for list_plants showing a synthetic solar demo with online status and capacity 5](docs/media/inspector-plants.png)
+
+[Media capture notes](docs/media/README.md).
+
 Supports inverters, batteries and every device type returned by your account. Raw telemetry is preserved instead of reducing devices to a fixed set of battery properties. This is an unofficial integration, not a Felicity Solar product.
 
 ## Tools
