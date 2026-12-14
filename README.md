@@ -56,9 +56,9 @@ npm start
 
 Provide `FELICITY_USER` and `FELICITY_PASS` through your secret manager's process launcher. The server reads these at startup; it never writes them to disk. Do not put credentials in source, committed `.env` files, MCP configuration, URLs or logs. `FELICITY_TIMEZONE` defaults to `Africa/Lagos` and controls API wall-clock queries.
 
-Optional `FELICITY_NO_UTILITY_DAYS` (process environment or Worker variable) is a comma-separated list of owner-confirmed no-utility-power exceptions, for example `plant-demo-1:2026-10-20,plant-demo-2:2026-10-21`. It defaults to empty. Matching plant/date pairs exclude AC input from grid totals while preserving raw observations.
+`FELICITY_NO_UTILITY_DAYS` (secret-manager-injected process environment or Worker **secret**) is a comma-separated list of owner-confirmed no-utility-power exceptions, for example `plant-demo-1:2026-10-20,plant-demo-2:2026-10-21`. An unset value has no corrections; upgrading an existing installation requires migrating its private exceptions before the next local run or deployment. Matching plant/date pairs exclude AC input from grid totals while preserving raw observations.
 
-For Claude, Cursor, Codex or another stdio client, configure a secret-manager launcher that injects the two variables and executes `node /absolute/path/to/dist/node/server.js`:
+For Claude, Cursor, Codex or another stdio client, configure a secret-manager launcher that injects credentials and `FELICITY_NO_UTILITY_DAYS` and executes `node /absolute/path/to/dist/node/server.js`:
 
 ```json
 {
@@ -146,13 +146,13 @@ flowchart TD
 - `cloud/worker.mjs` preserves the deployed entrypoint and re-exports `src/index.ts` and `SolarStore`. Wrangler bindings, routes, migrations, compatibility settings, assets and schema SQL are unchanged.
 - `src/auth/` owns consent, constant-time owner checks, hashed session cookies, local dashboard handoff and AES-GCM vendor-session caching. `src/http/` owns private RPC and response serialization. `src/index.ts` wires the provider and routes.
 - `src/tools/` registers typed Zod shapes through one MCP result/error mapper. Handler argument types are inferred from each shape. `src/domain/` contains pure analysis and the single-submit control state machine. `src/lib/errors.ts` distinguishes access, validation and provider failures without changing wire messages.
-- `src/services/client.ts` owns vendor authentication, serialized requests, retries, membership checks, pagination and memoization. `src/storage/` owns `SolarStore` SQLite and D1 persistence. `src/node/server.ts` provides the local transports; `src/server.mjs` remains a compatibility launcher after building.
+- `src/vendor/felicity-client.ts` owns vendor authentication, serialized requests, retries, membership checks, pagination and memoization. `src/storage/` owns `SolarStore` SQLite and D1 persistence. `src/node/server.ts` provides the local transports; `src/server.mjs` remains a compatibility launcher after building.
 
 ### Authentication and storage
 
 OAuth clients register and request scopes; `/authorize` verifies the configured owner or a secure owner session, then records grants through the D1-backed `OAUTH_KV` adapter. Read and widget access cannot submit inverter changes. `solar:write` enables the existing control workflow. Explicitly unlimited refresh/client registration lifetimes are retained; removing an explicit `undefined` would reinstate provider defaults. Owner review POSTs require the same origin.
 
-`MCP_STORAGE` retains the `kv_entries` table and expiry index from `cloud/d1-schema.sql`. The unchanged `SOLAR_STORE` binding reaches the unchanged `SolarStore` class with SQLite tables `state`, `daily`, `telemetry`, `pending` and `login_limits`. Existing serialized records, compressed history and control-plan keys remain readable. Vendor session ciphertext stays in the object; its AES key comes from the existing Worker secret. No secret or resource setup is part of this rewrite.
+`MCP_STORAGE` retains the `kv_entries` table and expiry index from `cloud/d1-schema.sql`. The unchanged `SOLAR_STORE` binding reaches the unchanged `SolarStore` class with SQLite tables `state`, `daily`, `telemetry`, `pending` and `login_limits`. Existing serialized records, compressed history and control-plan keys remain readable. Vendor session ciphertext stays in the object; its AES key comes from the existing Worker secret. No resource setup is required. The private no-utility-day correction must be migrated to a Worker secret before deploying (see upgrade instructions below).
 
 Dynamic vendor JSON and versioned SQLite JSON are explicit, documented permissive boundaries (`VendorData` and `StoredValue`). Domain samples, devices, control plans, client ports and inferred tool inputs use concrete types. No type-check suppression is used.
 
@@ -169,7 +169,7 @@ npm run build
 npm start
 ```
 
-`typecheck` enables `strict`, `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes` for runtime and tests. ESLint uses typescript-eslint and Prettier. `build` emits the local Node distribution and invokes **only** `wrangler deploy --dry-run`; it does not deploy or access live storage. `npm test` builds a local Worker bundle automatically. After an existing build, `SKIP_WORKER_BUILD=1 npm test` avoids rebuilding it. CI performs all four checks on pushes and pull requests using Node 22 and no secrets.
+`typecheck` enables `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noImplicitReturns`, `noFallthroughCasesInSwitch` and `verbatimModuleSyntax` for runtime and tests. ESLint uses typescript-eslint and Prettier. `build` emits the local Node distribution and invokes **only** `wrangler deploy --dry-run`; it does not deploy or access live storage. `npm test` builds a local Worker bundle automatically. After an existing build, `SKIP_WORKER_BUILD=1 npm test` avoids rebuilding it. CI performs all four checks on pushes and pull requests using Node 22 and no secrets.
 
 Vitest runs the typed regression suite and a real bundled Worker in Miniflare with ephemeral D1/SQLite and a fake outbound vendor service. Global live fetch is disabled. Tests cover OAuth consent/CSRF, cookies, token refresh/expiry, scope separation, inaccessible plants/devices, collectors, session encryption, command freshness, exact confirmation, duplicate submissions, uncertain outcomes, read-back verification and analytical edge cases. One retained optional test requires a separately supplied scoped production artifact and is skipped by default; production access is never required.
 
@@ -177,7 +177,7 @@ Before rewriting, commit `f683169` recorded `tests/fixtures/mcp-contract.json` f
 
 ### Deployment boundary
 
-Version 0.2.0 changes implementation and local build paths; live connectors keep their current code until a separate deployment is approved and performed. This PR requires no D1 migration, binding, route, Durable Object class or secret change. Rebuild local launchers before switching clients. A future operator should compare deployed bindings/settings, verify existing OAuth grant continuity and stored history, and smoke-test read tools before separately approving any hardware write. Offline tests prove compatibility for recorded cases; they cannot prove vendor availability or the contents of production storage.
+Version 0.2.0 changes implementation and local build paths; live connectors keep their current code until a separate deployment is approved and performed. This PR requires no D1 migration, binding, route or Durable Object class change. It **does require** migrating private exception days to `FELICITY_NO_UTILITY_DAYS` before deployment or the next local run. Rebuild local launchers before switching clients. A future operator should compare deployed bindings/settings, verify existing OAuth grant continuity and stored history, and smoke-test read tools before separately approving any hardware write. Offline tests prove compatibility for recorded cases; they cannot prove vendor availability or the contents of production storage.
 
 ## Inspiration
 
@@ -200,3 +200,21 @@ After updating, run `npm ci && npm run build:node`, then restart your MCP client
 Use `node dist/node/server.js` for local stdio. The legacy `src/server.mjs`
 launcher remains supported and prints `run npm run build:node` if compiled
 output is missing. The build includes the public RSA key used for vendor login.
+
+### Required upgrade: private no-utility days
+
+Before deploying, set `FELICITY_NO_UTILITY_DAYS` as a **Worker SECRET**, through the same secret-manager path as `FELICITY_USER` and `FELICITY_PASS`, using `wrangler secret bulk --config wrangler.local.jsonc`. Do not put it in `wrangler.jsonc` `vars`: that would re-commit private plant identifiers. Do not use a dashboard variable: `wrangler deploy` wipes dashboard vars without `keep_vars`. The existing Wrangler configuration stays unchanged.
+
+The following illustrates the exact bulk command with a placeholder; use your secret manager to supply the actual JSON to stdin without exposing it in terminal output or shell history. Do not run the placeholder command against a real Worker:
+
+```sh
+printf '%s' '{"FELICITY_NO_UTILITY_DAYS":"<PLANT_ID>:<YYYY-MM-DD>"}' | npx wrangler secret bulk --config wrangler.local.jsonc
+```
+
+`npm run cloud:deploy` runs a required preflight using `wrangler secret list --config wrangler.local.jsonc` and checks names only. Missing secrets, authentication failure and malformed list output block deployment. If the installation truly has **no** exception days, use the explicit per-deployment opt-out `FELICITY_NO_UTILITY_DAYS_NONE=1 npm run cloud:deploy`. The preflight cannot inspect secret contents; verify the intended exception dates through read-only analysis after a separately authorized deploy. The preflight checks the same local configuration file as deployment.
+
+For local launchers, inject `FELICITY_NO_UTILITY_DAYS` along with credentials into the launched process. See `.env.example` and `examples/local-mcp.json` for fake examples. `.env` files are not automatically loaded. Empty local configuration explicitly means no corrections. Entries are trimmed, must use `plant:YYYY-MM-DD` with a real calendar date, and invalid entries produce one structured warning containing only rejected count and one-based positions. Parsing is cached by the current raw value.
+
+`generatorRuleVersion` remains `load500-soc10-solar-bracketed-gaps-v2`: inference thresholds, gap rules and summary semantics are unchanged for the same validated correction set. This change relocates configuration and rejects malformed entries that could never match a real plant/date. Stored summaries are rebuilt from archived samples with the current configuration; losing the configured correction is prevented by the deployment gate rather than a rule-version bump.
+
+The store composition lives in `src/storage/solar-store.ts`; collection, queries, routing and compression have separate modules. Vendor settings decoding lives in `src/vendor/settings.ts`, approval state transitions in `src/domain/controls.ts`, and MCP composition in `src/tools/server.ts`. Shared supply and grid-energy logic lives in `src/domain/`; `npm run build:browser` generates the browser ES modules from those sources. Tests are grouped by unit, integration and contract responsibilities. CI installs dependencies, typechecks, lints, tests and builds without production credentials.
