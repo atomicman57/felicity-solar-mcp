@@ -136,7 +136,7 @@ export class D1KV implements KvStore {
   }
 
   async put(key: string, value: KvValue, options: PutOptions = {}): Promise<void> {
-    // Number() guards against string TTLs from untyped callers (as in v0.3).
+    // Number() guards against string TTLs from untyped callers.
 
     const expiry =
       options.expirationTtl !== undefined

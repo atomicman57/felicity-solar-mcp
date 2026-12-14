@@ -1,0 +1,208 @@
+{
+  "daily": {
+    "date": "2024-02-29",
+    "pvKwh": 1,
+    "integratedPvKwh": 0.125,
+    "gridKwh": 0.024999999999999994,
+    "loadKwh": 0.04999999999999999,
+    "chargeKwh": 0,
+    "dischargeKwh": 0,
+    "gridHours": 0.25,
+    "generatorRuleVersion": "load500-soc10-solar-bracketed-gaps-v2",
+    "generatorThresholdWatts": 500,
+    "generatorStartSoc": 10,
+    "generatorSolarStatus": "not_observed",
+    "generatorDataIssue": "No daytime PV and battery-charging activity recorded. Possible missing data or system issue; generator use is unknown.",
+    "generatorHours": null,
+    "generatorInferredHours": 0,
+    "generatorObservedHours": 0,
+    "generatorKnownHours": 0.25,
+    "generatorWindows": [],
+    "sourceNote": null,
+    "gridKnownHours": 0.25,
+    "coverageHours": 0.25,
+    "lowHours": 0,
+    "peakHours": 0.25,
+    "peak": {
+      "watts": 500,
+      "time": "00:00"
+    },
+    "peakWindows": [
+      {
+        "start": 0,
+        "end": 15
+      }
+    ],
+    "lowest": {
+      "soc": 60,
+      "time": "00:00"
+    },
+    "longestOutage": 0,
+    "samples": [
+      {
+        "date": "2024-02-29",
+        "time": "00:00",
+        "minute": 0,
+        "pv": 500,
+        "charge": 0,
+        "discharge": 0,
+        "load": 200,
+        "grid": 100,
+        "soc": 60,
+        "voltage": 230,
+        "gridOn": true,
+        "generatorInferred": false,
+        "generatorSolarStatus": "not_observed",
+        "generatorOn": false,
+        "generatorContext": {
+          "lastSoc": 60,
+          "lastGrid": true
+        }
+      },
+      {
+        "date": "2024-02-29",
+        "time": "00:05",
+        "minute": 5,
+        "pv": 500,
+        "charge": 0,
+        "discharge": 0,
+        "load": 200,
+        "grid": 100,
+        "soc": 60,
+        "voltage": 230,
+        "gridOn": true,
+        "generatorInferred": false,
+        "generatorSolarStatus": "not_observed",
+        "generatorOn": false,
+        "generatorContext": {
+          "lastSoc": 60,
+          "lastGrid": true
+        }
+      },
+      {
+        "date": "2024-02-29",
+        "time": "00:10",
+        "minute": 10,
+        "pv": 500,
+        "charge": 0,
+        "discharge": 0,
+        "load": 200,
+        "grid": 100,
+        "soc": 60,
+        "voltage": 230,
+        "gridOn": true,
+        "generatorInferred": false,
+        "generatorSolarStatus": "not_observed",
+        "generatorOn": false,
+        "generatorContext": {
+          "lastSoc": 60,
+          "lastGrid": true
+        }
+      }
+    ]
+  },
+  "patterns": {
+    "days": [
+      {
+        "date": "2024-02-29",
+        "pvKwh": 1,
+        "integratedPvKwh": 0.125,
+        "gridKwh": 0.024999999999999994,
+        "loadKwh": 0.04999999999999999,
+        "chargeKwh": 0,
+        "dischargeKwh": 0,
+        "gridHours": 0.25,
+        "generatorRuleVersion": "load500-soc10-solar-bracketed-gaps-v2",
+        "generatorThresholdWatts": 500,
+        "generatorStartSoc": 10,
+        "generatorSolarStatus": "not_observed",
+        "generatorDataIssue": "No daytime PV and battery-charging activity recorded. Possible missing data or system issue; generator use is unknown.",
+        "generatorHours": null,
+        "generatorInferredHours": 0,
+        "generatorObservedHours": 0,
+        "generatorKnownHours": 0.25,
+        "generatorWindows": [],
+        "sourceNote": null,
+        "gridKnownHours": 0.25,
+        "coverageHours": 0.25,
+        "lowHours": 0,
+        "peakHours": 0.25,
+        "peak": {
+          "watts": 500,
+          "time": "00:00"
+        },
+        "peakWindows": [
+          {
+            "start": 0,
+            "end": 15
+          }
+        ],
+        "lowest": {
+          "soc": 60,
+          "time": "00:00"
+        },
+        "longestOutage": 0
+      }
+    ],
+    "warning": "Cloud history uses stored provider charts. Missing reports and pending imports are unknown; predictions are probabilities."
+  },
+  "plants": {
+    "items": [
+      {
+        "id": "test-plant",
+        "plantName": "Example house"
+      }
+    ],
+    "complete": true
+  },
+  "flow": {
+    "gridPower": 100
+  },
+  "prepare": {
+    "setting": "max_charging_current",
+    "before": 60,
+    "value": 70,
+    "state": "awaiting_owner_approval",
+    "requiresOwnerReview": false,
+    "reviewUrl": "https://solar.example.test/controls/review?id=<id>",
+    "next": "Show the owner the exact device, setting, before/after values and units. Ask for explicit confirmation, then call confirm_inverter_change within five minutes. Do not treat the original change request as confirmation. The review URL is an optional fallback."
+  },
+  "vendorRequests": [
+    {
+      "path": "/userlogin",
+      "body": "<synthetic RSA login>"
+    },
+    {
+      "path": "/plant/plantDetails",
+      "body": {
+        "plantId": "test-plant",
+        "currentDateStr": "<device-local-time>"
+      }
+    },
+    {
+      "path": "/device/get_energy_flow2?plantId=test-plant&deviceSn=&pageNum=1&pageSize=9999",
+      "body": null
+    },
+    {
+      "path": "/deviceCommand/get_command_product_setting_config",
+      "body": {
+        "deviceSn": "fixture-inverter",
+        "oldVersion": 1
+      }
+    },
+    {
+      "path": "/productSettingPermissionConfig/get_product_setting_permission_config",
+      "body": {
+        "deviceSn": "fixture-inverter",
+        "oldVersion": 1
+      }
+    },
+    {
+      "path": "/deviceCommand/get_command_setting_original_value",
+      "body": {
+        "deviceSn": "fixture-inverter",
+        "oldVersion": 1
+      }
+    }
+  ]
+}

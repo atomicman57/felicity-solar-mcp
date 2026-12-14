@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { supplySummary } from "../../cloud/public/supply.js";
+import type { SessionRecord } from "../auth/client-session.js";
 import { makeCloudSessionCache } from "../auth/client-session.js";
 import type { DailySummary } from "../domain/analytics.js";
 import {
@@ -14,14 +15,23 @@ import { batteryRuntime } from "../domain/battery-runtime.js";
 import { InverterControls, readSettings } from "../domain/controls.js";
 import { gridTiming } from "../domain/grid-timing.js";
 import { historyDates } from "../domain/history-range.js";
-import type { Device, Page, Snapshot, VendorData } from "../domain/types.js";
+import type {
+  ChartQuery,
+  ConfirmArgs,
+  Device,
+  HistoryRecord,
+  Page,
+  Plant,
+  Plan,
+  RequestOptions,
+  Snapshot,
+} from "../domain/types.js";
 import { widgetLoads } from "../domain/widget-loads.js";
 import type { Env } from "../env.js";
 import publicKey from "../public-key.pem";
 import { FelicityClient } from "../services/client.js";
 /** Versioned JSON state read from existing SQLite rows; narrowed by its owning key/path. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type StoredValue = any;
+export type StoredValue = unknown;
 
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
 const dates = (n: number, end = today()) =>
@@ -37,10 +47,11 @@ export async function pack(d: unknown) {
     ).arrayBuffer(),
   );
 }
-export async function unpack(d: ArrayBuffer): Promise<StoredValue> {
-  return JSON.parse(
+export async function unpack(d: ArrayBuffer): Promise<HistoryRecord> {
+  const value: unknown = JSON.parse(
     await new Response(new Blob([d]).stream().pipeThrough(new DecompressionStream("gzip"))).text(),
   );
+  return value as HistoryRecord;
 }
 
 // This object is reachable only through the Worker's private binding, never a public URL.
@@ -72,7 +83,7 @@ export class SolarStore extends DurableObject<Env> {
     );
     const sessionCache = makeCloudSessionCache(
       env,
-      (k) => this.get(k),
+      (k) => this.get<SessionRecord | null>(k),
       (k, v) => this.put(k, v),
     );
     const options = {
@@ -86,22 +97,23 @@ export class SolarStore extends DurableObject<Env> {
     this.collectorClient = new FelicityClient({ ...options, retryRateLimits: false });
     this.seedClientInventory();
     this.controls = new InverterControls(this.client, {
-      get: (k) => this.get(k),
+      get: (k) => this.get<Plan | null>(k),
       put: (k, v) => this.put(k, v),
     });
     this.analysisCache = new Map();
   }
   seedClientInventory() {
-    if (!this.get("inventoryAt") || Date.now() - this.get("inventoryAt") >= 3600000) return;
+    if (!this.get<number>("inventoryAt") || Date.now() - this.get<number>("inventoryAt") >= 3600000)
+      return;
     const at = Date.now();
     for (const client of [this.client, this.collectorClient]) {
       client.cache.set("plants", { at, value: this.plants() });
       client.cache.set("devices:undefined", { at, value: this.devices() });
     }
   }
-  get(k: string, fallback: StoredValue = null): StoredValue {
+  get<T = unknown>(k: string, fallback: T = null as T): T {
     const r = this.sql.exec("SELECT value FROM state WHERE key=?", k).toArray()[0];
-    return r ? JSON.parse(r.value as string) : fallback;
+    return r ? (JSON.parse(r.value as string) as T) : fallback;
   }
   put(k: string, v: unknown) {
     this.sql.exec(
@@ -119,7 +131,7 @@ export class SolarStore extends DurableObject<Env> {
     );
     this.put("dailyRevision", Date.now());
   }
-  plants(): Page<VendorData> {
+  plants(): Page<Plant> {
     return this.get("plants", { items: [], complete: true });
   }
   devices(): Page<Device> {
@@ -176,7 +188,10 @@ export class SolarStore extends DurableObject<Env> {
     this.seedClientInventory();
     try {
       // Refresh inventory hourly. All device types are kept, including complete battery fields.
-      if (!this.get("inventoryAt") || Date.now() - this.get("inventoryAt") > 3600000) {
+      if (
+        !this.get<number>("inventoryAt") ||
+        Date.now() - this.get<number>("inventoryAt") > 3600000
+      ) {
         this.put("plants", await client.plants());
         this.put("devices", await client.devices());
         this.put("inventoryAt", Date.now());
@@ -213,17 +228,25 @@ export class SolarStore extends DurableObject<Env> {
         const list = snapshots
           .filter((x) => String(x.device.plantId) === id && x.device.deviceType === "OG")
           .map((x) => x.snapshot);
-        const previous = this.get("current:" + id);
+        const previous = this.get<ReturnType<typeof normalizeLiveSnapshots> | null>(
+          "current:" + id,
+        );
         const v = normalizeLiveSnapshots(list) ?? (previous ? { ...previous, gridOn: null } : null);
         this.put("current:" + id, v);
-        const timing = this.get("timing:" + id, {});
+        const timing = this.get<{ lastGridAt?: string; gridOnSince?: string | null }>(
+          "timing:" + id,
+          {},
+        );
         if (v?.gridOn === true) {
           if (previous?.gridOn !== true) timing.gridOnSince = v.observedAt;
           timing.lastGridAt = v.observedAt;
         }
         this.put("timing:" + id, timing);
       }
-      if (!this.get("dailyRefresh") || Date.now() - this.get("dailyRefresh") >= 300000) {
+      if (
+        !this.get<number>("dailyRefresh") ||
+        Date.now() - this.get<number>("dailyRefresh") >= 300000
+      ) {
         this.enqueue(1);
         this.put("dailyRefresh", Date.now());
       }
@@ -303,22 +326,22 @@ export class SolarStore extends DurableObject<Env> {
         items: this.devices().items.filter((d) => !args[0] || String(d.plantId) === args[0]),
       };
     if (method === "snapshot") {
-      const v = this.get("snapshot:" + args[0]);
-      if (v && Date.now() - Date.parse(v.fetchedAt) < 90000) return v;
-      const fresh = await this.client.snapshot(args[0]);
+      const v = this.get<Snapshot | null>("snapshot:" + args[0]);
+      if (v && Date.now() - Date.parse(v.fetchedAt!) < 90000) return v;
+      const fresh = await this.client.snapshot(args[0] as string);
       await this.saveSnapshot(fresh);
       return fresh;
     }
     if (method === "plant") {
-      const id = args[0];
+      const id = args[0] as string;
       if (!this.plants().items.some((p) => String(p.id) === id))
         throw new Error("Plant is not accessible to this account.");
       return this.client.plant(id);
     }
-    if (method === "chart") return this.client.chart(args[0]);
-    if (method === "device") return this.client.device(args[0]);
+    if (method === "chart") return this.client.chart(args[0] as ChartQuery);
+    if (method === "device") return this.client.device(args[0] as string);
     if (method === "request") {
-      const path = new URL(args[0], "https://shine-api.felicitysolar.com").pathname;
+      const path = new URL(args[0] as string, "https://shine-api.felicitysolar.com").pathname;
       const allowed = [
         "/storageRealtimeData/display",
         "/storageRealtimeData/list_storageRealtimeData_new",
@@ -327,7 +350,7 @@ export class SolarStore extends DurableObject<Env> {
         "/device/get_energy_flow2",
       ];
       if (!allowed.includes(path)) throw new Error("Read endpoint is not supported.");
-      return this.client.request(args[0], args[1], args[2]);
+      return this.client.request(args[0] as string, args[1], args[2] as RequestOptions);
     }
     throw new Error("Unknown read method.");
   }
@@ -368,12 +391,15 @@ export class SolarStore extends DurableObject<Env> {
         this.analysisCache.delete(this.analysisCache.keys().next().value!);
     }
     const days = result.days.map((d) => ({ ...d }));
-    const current = this.get("current:" + plant),
-      timing = this.get("timing:" + plant, {});
+    const current = this.get<ReturnType<typeof normalizeLiveSnapshots> | null>("current:" + plant),
+      timing = this.get<{ lastGridAt?: string; gridOnSince?: string | null }>(
+        "timing:" + plant,
+        {},
+      );
     const devices = this.devices().items.filter((d) => String(d.plantId) === plant);
     const loads = widgetLoads(
       devices,
-      devices.map((device) => this.get("snapshot:" + device.deviceSn)),
+      devices.map((device) => this.get<Snapshot | null>("snapshot:" + device.deviceSn)),
     );
     let latestSamples = days.flatMap((d) => d.samples ?? []);
     if (end !== today()) {
@@ -392,16 +418,16 @@ export class SolarStore extends DurableObject<Env> {
     return {
       batteryCharge: batteryCharge(
         devices,
-        devices.map((device) => this.get("snapshot:" + device.deviceSn)),
+        devices.map((device) => this.get<Snapshot | null>("snapshot:" + device.deviceSn)),
       ),
       batteryRuntime: batteryRuntime(
         devices,
-        devices.map((device) => this.get("snapshot:" + device.deviceSn)),
+        devices.map((device) => this.get<Snapshot | null>("snapshot:" + device.deviceSn)),
       ),
       inverterLoads: loads.inverterLoads,
       lastGridAt,
       plant: { id: plant, name: p.plantName },
-      updated: this.get("lastSync"),
+      updated: this.get<string>("lastSync"),
       devices: this.devices().items.filter((d) => String(d.plantId) === plant),
       ...result,
       days,
@@ -414,7 +440,7 @@ export class SolarStore extends DurableObject<Env> {
         end,
         observedDays: days.filter((d) => d.gridKnownHours > 0).length,
       },
-      liveCheckedAt: this.get("lastSync") ? Date.parse(this.get("lastSync")) : null,
+      liveCheckedAt: this.get<string>("lastSync") ? Date.parse(this.get<string>("lastSync")) : null,
     };
   }
   async widget(plant: string) {
@@ -423,7 +449,7 @@ export class SolarStore extends DurableObject<Env> {
       v = d.current;
     const loads = widgetLoads(
       d.devices,
-      d.devices.map((device) => this.get("snapshot:" + device.deviceSn)),
+      d.devices.map((device) => this.get<Snapshot | null>("snapshot:" + device.deviceSn)),
     );
     return {
       ...loads,
@@ -455,7 +481,7 @@ export class SolarStore extends DurableObject<Env> {
     try {
       if (u.pathname === "/collect" && req.method === "POST") return json(await this.collect());
       if (u.pathname === "/control" && req.method === "POST") {
-        const { action, args } = (await req.json()) as StoredValue;
+        const { action, args } = (await req.json()) as { action: string; args: ConfirmArgs };
         if (action === "read") return json(await readSettings(this.client, args.deviceSn));
         if (action === "prepare") return json(await this.controls.prepare(args));
         if (action === "setChargingCurrent")
@@ -467,7 +493,7 @@ export class SolarStore extends DurableObject<Env> {
         return json({ error: "Unknown control action" }, 400);
       }
       if (u.pathname === "/rpc" && req.method === "POST") {
-        const b = (await req.json()) as StoredValue;
+        const b = (await req.json()) as { method: string; args?: unknown[] };
         return json(await this.rpc(b.method, b.args || []));
       }
       if (u.pathname === "/limit" && req.method === "POST") {
@@ -503,13 +529,18 @@ export class SolarStore extends DurableObject<Env> {
             completed,
             total: pending + completed,
             error: this.get("error"),
-            lastSync: this.get("lastSync"),
+            lastSync: this.get<string>("lastSync"),
             collector: this.get("collectorStats"),
           },
         });
       }
       if (u.pathname === "/sync" && req.method === "POST") {
-        const b = (await req.json()) as StoredValue;
+        const b = (await req.json()) as {
+          days?: number;
+          start?: string;
+          end?: string;
+          plant?: string;
+        };
         const requested = historyDates({ ...b, days: Number(b.days) || 30 }, today());
         if (b.plant && !this.plants().items.some((p) => String(p.id) === b.plant))
           throw new Error("Select an accessible plant.");
@@ -517,7 +548,10 @@ export class SolarStore extends DurableObject<Env> {
         return json({ started: true });
       }
       if (u.pathname === "/import" && req.method === "POST") {
-        const b = (await req.json()) as StoredValue;
+        const b = (await req.json()) as {
+          plantId: string;
+          days: (HistoryRecord & { samples: import("../domain/types.js").Sample[] })[];
+        };
         if (!this.plants().items.some((p) => String(p.id) === b.plantId))
           throw new Error("Plant is not accessible.");
         if (!Array.isArray(b.days) || b.days.length > 180)

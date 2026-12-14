@@ -9,20 +9,20 @@ const devices = fake<Device[]>([
   { deviceType: "OG", deviceSn: "b", alias: "AC inverter" },
   { deviceType: "BP", deviceSn: "battery", alias: "Battery" },
 ]);
-const row = (sn: string, watts: VendorData, stamp = "2026-10-12 13:05:00"): VendorData => ({
-  device: { deviceSn: sn },
+const row = (sn: string, watts: VendorData, stamp = "2026-10-12 13:05:00") => ({
+  device: { deviceSn: sn, deviceType: "OG", deviceModel: "Fixture" },
   snapshot: { dataTimeStr: stamp, acTotalOutActPower: watts },
 });
 
 test("Reports each inverter, matches reordered snapshots, excludes batteries and sums only complete load", () => {
-  const result: VendorData = widgetLoads(
+  const result = widgetLoads(
     devices,
     [row("b", "1475"), row("battery", "9000"), row("a", "2491")],
     now,
   );
   assert.equal(result.loadWatts, 3966);
   assert.deepEqual(
-    result.inverterLoads.map((x: VendorData) => [x.id, x.loadWatts]),
+    result.inverterLoads.map((x) => [x.id, x.loadWatts]),
     [
       ["a", 2491],
       ["b", 1475],
@@ -34,7 +34,7 @@ test("A missing or stale inverter is unknown, and cannot produce an understated 
     [row("a", "100")],
     [row("a", "100"), row("b", "200", "2026-10-12 12:00:00")],
   ]) {
-    const result: VendorData = widgetLoads(devices, snapshots, now);
+    const result = widgetLoads(devices, snapshots, now);
     assert.equal(result.loadWatts, null);
     assert.equal(result.inverterLoads[1]!.loadWatts, null);
     assert.equal(result.inverterLoads[0]!.loadWatts, 100);
@@ -50,4 +50,9 @@ test("Zero is a real load; empty, malformed, future and negative readings are un
   ]) {
     assert.equal(widgetLoads(devices, [row("a", 100), rowB], now).loadWatts, null);
   }
+});
+
+test("Null and undefined snapshot slots are ignored before matching devices", () => {
+  const result = widgetLoads(devices, [null, undefined, row("a", 100), row("b", 200)], now);
+  assert.equal(result.loadWatts, 300);
 });

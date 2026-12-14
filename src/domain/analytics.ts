@@ -1,9 +1,12 @@
 import { generatorUsage, sourceNote, sourceSamples } from "./generator.js";
 import { predictPower } from "./prediction.js";
-import type { Chart, GeneratorContext, HistoryRecord, Sample, VendorData } from "./types.js";
+import type { Chart, GeneratorContext, HistoryRecord, Sample, Telemetry } from "./types.js";
 export const finite = (v: unknown) =>
   v === null || v === undefined || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null;
-export function normalizeLiveSnapshots(snapshots: VendorData[], now = new Date()) {
+export function normalizeLiveSnapshots(
+  snapshots: (Telemetry | null | undefined)[],
+  now = new Date(),
+) {
   const parsed = snapshots.map((s) => {
     const observed = s?.dataTimeStr ? new Date(s.dataTimeStr.replace(" ", "T") + "+01:00") : null;
     return {
@@ -30,11 +33,11 @@ export function normalizeLiveSnapshots(snapshots: VendorData[], now = new Date()
         ? false
         : null;
   const sum = (field: string) => {
-    const nums = fresh.map((s) => finite(s.raw[field])).filter((v): v is number => v !== null);
+    const nums = fresh.map((s) => finite(s.raw?.[field])).filter((v): v is number => v !== null);
     return nums.length ? nums.reduce((a, b) => a + b, 0) : null;
   };
-  const soc = fresh.map((s) => finite(s.raw.emsSoc)).filter((v): v is number => v !== null),
-    wall = latest.raw.dataTimeStr;
+  const soc = fresh.map((s) => finite(s.raw?.emsSoc)).filter((v): v is number => v !== null),
+    wall = latest.raw!.dataTimeStr!;
   return {
     date: wall.slice(0, 10),
     time: wall.slice(11, 16),
@@ -50,7 +53,7 @@ export function normalizeLiveSnapshots(snapshots: VendorData[], now = new Date()
     soc: soc.length ? soc.reduce((a, b) => a + b, 0) / soc.length : null,
     voltage: vs.length ? Math.max(...vs.map((s) => s.voltage!)) : null,
     gridOn,
-    reportSeconds: Math.max(...fresh.map((s) => finite(s.raw.reportFreq) ?? 300)),
+    reportSeconds: Math.max(...fresh.map((s) => finite(s.raw?.reportFreq) ?? 300)),
     live: true,
   };
 }
@@ -234,7 +237,7 @@ export function analyze(days: DailySummary[], now = new Date(), predictionDays =
         observedHours: 0,
         days: 0,
       });
-      w.pvKwh += Number(d.pvKwh);
+      w.pvKwh += Number(d.pvKwh ?? 0);
       w.gridHours += d.gridHours;
       w.observedHours += d.gridKnownHours;
       w.days++;

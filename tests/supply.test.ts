@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { supplySummary } from "../cloud/public/supply.js";
-import type { VendorData } from "../src/domain/types.js";
 const now = new Date("2026-10-25T11:02:00Z");
-const fixture = (): VendorData => ({
+const fixture = (): {
+  current: {
+    live: boolean;
+    observedAt: string;
+    pv: number | null;
+    grid: number;
+    sourceCoverage?: { pv: boolean; grid: boolean };
+  };
+  days: { date: string; pvKwh: number; samples: unknown[] }[];
+  batteryCharge: { banks: { chargingWatts: number | null; chargingAmps: number | null }[] };
+} => ({
   current: { live: true, observedAt: "2026-10-25T11:00:00Z", pv: 5400, grid: 1600 },
   days: [
     {

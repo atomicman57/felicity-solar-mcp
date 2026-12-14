@@ -8,8 +8,54 @@ import type {
   Setting,
   SettingsSnapshot,
   SolarClient,
-  VendorData,
 } from "./types.js";
+
+// Model-specific values stay unknown until the existing coercion/validation below.
+interface PermissionSection {
+  params?: { name: string }[];
+  buttons?: { name: string }[];
+  groups?: PermissionSection[];
+  useType?: unknown;
+  pwdCheckParam?: unknown;
+  realName?: string;
+  name?: string;
+}
+interface MetadataRow {
+  fieldName: string;
+  deviceParamName?: string;
+  dataHandlerType?: number;
+  componentType?: number;
+  paramType?: number;
+  baseNumber?: number;
+  magnification?: number;
+  precisions?: number;
+  valueOffset?: unknown;
+  associatedShowControl?: Record<string, { value?: unknown[]; nEdit?: { value?: unknown[] } }>;
+  showAlgorithm?: unknown[];
+  nEditAlgorithm?: unknown[];
+  enumList?: { value: unknown; key: string }[];
+  editEnable?: number;
+  showEnable?: number;
+  deviceBaseParamName?: unknown;
+  rangeControl?: unknown;
+  nonEditableCondition?: unknown;
+  dependenceParam?: unknown;
+  dependentAssociationParameters?: unknown;
+  groupShowControl?: unknown;
+  step?: unknown;
+  min?: unknown;
+  max?: unknown;
+  showNameEn?: string;
+  showName?: string;
+  helpInfo?: string;
+  unit?: string;
+  groupId?: unknown;
+  useType?: unknown;
+}
+interface SettingsConfig {
+  mapping: Record<string, string>;
+  compressMetadataList: Record<string, unknown>[];
+}
 
 // Stable aliases retained for existing MCP clients; other keys use vendor field names.
 export const SETTINGS = Object.freeze({
@@ -24,7 +70,10 @@ const paths = {
   values: "/deviceCommand/get_command_setting_original_value",
 };
 const present = (v: unknown) => v !== null && v !== undefined && v !== "";
-function permittedNames(tree: VendorData, names = new Set<string>()): Set<string> {
+function permittedNames(
+  tree: PermissionSection[] | undefined,
+  names = new Set<string>(),
+): Set<string> {
   for (const item of Array.isArray(tree) ? tree : []) {
     for (const p of [...(item.params || []), ...(item.buttons || [])]) names.add(p.name);
     permittedNames(item.groups, names);
@@ -38,20 +87,25 @@ export async function readSettings(
   const device = await client.device(deviceSn);
   if (device.deviceType !== "OG")
     throw new ValidationError("Only inverter devices support these controls.");
-  const data: Record<string, VendorData> = {};
+  const data = {} as {
+    config?: SettingsConfig;
+    permissions?: PermissionSection[];
+    values: Record<string, unknown> & { dateTime?: string; timezone?: string };
+  };
   for (const [key, path] of Object.entries(paths))
-    data[key] = await client.request(path, { deviceSn, oldVersion: 1 });
+    Object.assign(data, { [key]: await client.request(path, { deviceSn, oldVersion: 1 }) });
   const cfg = data.config;
   if (!cfg?.mapping || !Array.isArray(cfg.compressMetadataList))
     throw new ValidationError("Unsupported vendor settings metadata.");
   const names = permittedNames(data.permissions);
-  const rows = (cfg.compressMetadataList as VendorData[]).map((row) =>
-    Object.fromEntries(
-      Object.entries(cfg.mapping).map(([key, short]) => [key, row[short as string]]),
-    ),
+  const rows = cfg.compressMetadataList.map(
+    (row) =>
+      Object.fromEntries(
+        Object.entries(cfg.mapping).map(([key, short]) => [key, row[short]]),
+      ) as unknown as MetadataRow,
   );
   const aliases = Object.fromEntries(Object.entries(SETTINGS).map(([k, v]) => [v, k]));
-  const valueOf = (row: VendorData): number | string | null => {
+  const valueOf = (row: MetadataRow): number | string | null => {
     if (row.fieldName === "o2optmen")
       return present(data.values.o2optm) ? Number(Number(data.values.o2optm) !== 65535) : null;
     const raw = data.values[row.fieldName];
@@ -67,10 +121,14 @@ export async function readSettings(
       ).toFixed(row.precisions ?? 6),
     );
   };
-  function condition(row: VendorData, algorithm: string, kind: string): string | null {
+  function condition(
+    row: MetadataRow,
+    algorithm: "showAlgorithm" | "nEditAlgorithm",
+    kind: string,
+  ): string | null {
     if (!row[algorithm]) return null;
     // These arrays name upstream fields whose association tables define the rule.
-    for (const expression of row[algorithm]) {
+    for (const expression of row[algorithm]!) {
       if (typeof expression !== "string" || /[|]/.test(expression))
         return "Unsupported conditional rule";
       for (const name of expression.split("&&").map((s: string) => s.trim())) {
@@ -78,8 +136,7 @@ export async function readSettings(
         const rule = Object.entries(source?.associatedShowControl || {}).find(
           ([name]) => name.toLowerCase() === row.deviceParamName?.toLowerCase(),
         )?.[1];
-        const values =
-          kind === "edit" ? (rule as VendorData)?.nEdit?.value : (rule as VendorData)?.value;
+        const values = kind === "edit" ? rule?.nEdit?.value : rule?.value;
         if (!source) return "Conditional setting metadata is unavailable";
         if (kind === "edit" && !values) continue;
         if (!Array.isArray(values)) return "Conditional setting metadata is unavailable";
@@ -101,24 +158,19 @@ export async function readSettings(
       const field = row.fieldName,
         key = aliases[field] || field;
       const section =
-        (Array.isArray(data.permissions) ? data.permissions : []).find((s: VendorData) =>
-          (s.groups || []).some((g: VendorData) =>
-            (g.params || []).some((p: VendorData) => p.name === field),
-          ),
+        (Array.isArray(data.permissions) ? data.permissions : []).find((s) =>
+          (s.groups || []).some((g) => (g.params || []).some((p) => p.name === field)),
         ) ||
         (Array.isArray(data.permissions) ? data.permissions : []).find((s) =>
-          [...(s.params || []), ...(s.buttons || [])].some((p: VendorData) => p.name === field),
+          [...(s.params || []), ...(s.buttons || [])].some((p) => p.name === field),
         );
-      const group = section?.groups?.find((g: VendorData) =>
-        (g.params || []).some((p: VendorData) => p.name === field),
-      );
+      const group = section?.groups?.find((g) => (g.params || []).some((p) => p.name === field));
       const wireRow =
         field === "o2optmen" ? rows.find((r) => r.fieldName === "o2optm") || row : row;
-      const action =
-        !!section?.buttons?.some((p: VendorData) => p.name === field) || field === "roffen";
+      const action = !!section?.buttons?.some((p) => p.name === field) || field === "roffen";
       const time = row.dataHandlerType === 1 && row.componentType === 4 && row.paramType === 2;
       const options = Array.isArray(row.enumList)
-        ? row.enumList.map((e: VendorData) => ({ value: Number(e.value), label: e.key }))
+        ? row.enumList.map((e) => ({ value: Number(e.value), label: e.key }))
         : [];
       let reason =
         !names.has(field) || !section
@@ -379,7 +431,7 @@ export class InverterControls {
       p.state = "submitting";
       p.submittedAt = this.now();
       this.put("control:" + id, p);
-      const commands = await this.client.request(
+      const commands = await this.client.request<{ id?: unknown }[]>(
         "/deviceCommand/create_setting_command",
         {
           deviceSn: p.deviceSn,
@@ -403,13 +455,9 @@ export class InverterControls {
         },
         { allowRetry: false },
       );
-      if (
-        !Array.isArray(commands) ||
-        !commands.length ||
-        commands.some((c: VendorData) => !present(c.id))
-      )
+      if (!Array.isArray(commands) || !commands.length || commands.some((c) => !present(c.id)))
         throw new ValidationError("No command receipt returned.");
-      p.commandIds = commands.map((c: VendorData) => String(c.id));
+      p.commandIds = commands.map((c) => String(c.id));
       p.state = "submitted";
     } catch (e) {
       p.state = p.submittedAt ? "uncertain" : "rejected";
@@ -425,9 +473,12 @@ export class InverterControls {
   async status(id: string) {
     const p = this.plan(id);
     if (!p.commandIds) return publicPlan(p);
-    const receipt = await this.client.request("/deviceCommand/get_device_command_status", {
-      id: p.commandIds.join(","),
-    });
+    const receipt = await this.client.request<{ result?: number }>(
+      "/deviceCommand/get_device_command_status",
+      {
+        id: p.commandIds.join(","),
+      },
+    );
     p.state =
       receipt?.result === 1
         ? "device_acknowledged"

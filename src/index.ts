@@ -16,12 +16,12 @@ import {
   sameOrigin,
 } from "./auth/consent.js";
 import type { DailySummary } from "./domain/analytics.js";
+import type { PublicPlan, SettingsSnapshot } from "./domain/types.js";
 import type { Env, GrantProps, WorkerEnv } from "./env.js";
 import { clientProxy, internal, readDashboard, readInternal } from "./http/internal.js";
 import { json } from "./http/responses.js";
 import { errorMessage } from "./lib/errors.js";
 import { cleanupD1Storage, withD1Storage } from "./storage/d1-kv.js";
-import type { StoredValue } from "./storage/solar-store.js";
 import { createServer } from "./tools/control-tools.js";
 export { ownerLogin, sameOrigin } from "./auth/consent.js";
 export { SolarStore } from "./storage/solar-store.js";
@@ -42,7 +42,8 @@ const apiHandler = {
     if (!scopes.includes("solar:read"))
       return json({ error: "Solar read permission required" }, 403);
     const c = clientProxy(env),
-      control = (action: string, args: unknown) => readInternal(env, "/control", { action, args }),
+      control = <T = PublicPlan>(action: string, args: unknown) =>
+        readInternal<T>(env, "/control", { action, args }),
       server = createServer(
         c,
         {
@@ -67,11 +68,11 @@ const apiHandler = {
                   samples: String(a.includeSamples),
                 }),
             ),
-          get_inverter_settings: (a) => control("read", a),
+          get_inverter_settings: (a) => control<SettingsSnapshot>("read", a),
         },
         scopes.includes("solar:write")
           ? {
-              read: (deviceSn) => control("read", { deviceSn }),
+              read: (deviceSn) => control<SettingsSnapshot>("read", { deviceSn }),
               prepare: async (a) => {
                 const p = await control("prepare", a);
                 return {
@@ -126,7 +127,7 @@ async function reviewControl(req: Request, env: WorkerEnv) {
     });
   }
   const control = (action: string) =>
-    readInternal(env, "/control", { action, args: { changeId: id } });
+    readInternal<PublicPlan>(env, "/control", { action, args: { changeId: id } });
   try {
     if (form?.get("decision") === "apply") {
       if (form.get("confirmed") !== "yes")
@@ -164,7 +165,7 @@ const defaultHandler = {
       if (!sameOrigin(req)) return json({ error: "Origin rejected" }, 403);
       if (!(await limitLogin(req, env)))
         return json({ error: "Try signing in again in a minute." }, 429);
-      const b = (await req.json()) as StoredValue;
+      const b = (await req.json()) as { username?: unknown; password?: unknown };
       if (!ownerLogin(env, b.username, b.password))
         return json({ error: "Owner sign-in required" }, 401);
       ctx.waitUntil(internal(env, "/collect", {}));
@@ -205,11 +206,14 @@ const defaultHandler = {
             }),
           );
         if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
-        const b = (await req.json()) as StoredValue;
+        const b = (await req.json()) as { action: string; confirmed?: boolean };
         if (b.action === "apply" && b.confirmed !== true)
           return json({ error: "Review and confirm the exact change first" }, 400);
         if (!["prepare", "apply"].includes(b.action)) return json({ error: "Unknown action" }, 400);
-        const result = await readInternal(env, "/control", { action: b.action, args: b });
+        const result = await readInternal<PublicPlan>(env, "/control", {
+          action: b.action,
+          args: b,
+        });
         return json(
           b.action === "prepare"
             ? { ...result, reviewUrl: new URL("/#settings?change=" + result.id, req.url).href }

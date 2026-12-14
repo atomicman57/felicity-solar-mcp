@@ -43,7 +43,9 @@ export async function issueSession(env: WorkerEnv) {
 }
 export async function limitLogin(req: Request, env: Env) {
   const raw = req.headers.get("CF-Connecting-IP") || "local";
-  return (await readInternal(env, "/limit", { key: digest(raw).toString("hex") })).allowed;
+  return (
+    await readInternal<{ allowed: boolean }>(env, "/limit", { key: digest(raw).toString("hex") })
+  ).allowed;
 }
 export function safeHtml(body: string, headers: HeadersInit = {}, validatedRedirect?: string) {
   // Browsers also apply form-action to the OAuth POST's redirect. Only allow

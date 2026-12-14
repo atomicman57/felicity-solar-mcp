@@ -29,7 +29,7 @@ function fixture() {
       "rangeControl",
     ].map((k) => [k, k]),
   );
-  const config: VendorData = {
+  const config = {
     mapping,
     compressMetadataList: fields.map((fieldName, i) => ({
       fieldName,
@@ -43,6 +43,7 @@ function fixture() {
       min: 10,
       max: 120,
       step: 1,
+      rangeControl: undefined as unknown,
       ...(i >= 2
         ? {
             enumList: [
@@ -61,7 +62,11 @@ function fixture() {
       deviceModel: "fixture",
       plantId: "fixture",
     }),
-    request: async (path: string, body: VendorData, options: VendorData) => {
+    request: async (
+      path: string,
+      body: import("./helpers/fakes.js").CommandBody,
+      options: { allowRetry?: boolean },
+    ) => {
       if (path.endsWith("get_command_product_setting_config")) return config;
       if (path.endsWith("get_product_setting_permission_config"))
         return [{ useType: 1, params: fields.map((name) => ({ name })) }];
@@ -279,12 +284,16 @@ test("Chat confirmation must match the entire plan and cannot authorize device a
 test("Direct changes preserve stale-state and uncertain-submission protections", async () => {
   const f = fixture(),
     request = f.client.request;
-  f.client.request = async (path, ...args) => {
-    const result: VendorData = await request(path, ...args);
+  f.client.request = fake<typeof f.client.request>(async (path: string, ...args: unknown[]) => {
+    const result = await request(
+      path,
+      args[0],
+      args[1] as import("../src/domain/types.js").RequestOptions,
+    );
     if (path.endsWith("get_command_setting_original_value"))
-      return { ...result, dateTime: "2000-01-01 00:00:00" };
+      return { ...(result as Record<string, unknown>), dateTime: "2000-01-01 00:00:00" };
     return result;
-  };
+  });
   assert.equal(
     (
       await f.controls.setChargingCurrent({
@@ -296,10 +305,10 @@ test("Direct changes preserve stale-state and uncertain-submission protections",
     "rejected",
   );
   assert.equal(f.sends(), 0);
-  f.client.request = async (path, ...args) => {
+  f.client.request = fake<typeof f.client.request>(async (path: string, ...args: unknown[]) => {
     if (path.endsWith("create_setting_command")) throw new Error("timeout");
-    return request(path, ...args);
-  };
+    return request(path, args[0], args[1] as import("../src/domain/types.js").RequestOptions);
+  });
   const p = await f.controls.setChargingCurrent({
     deviceSn: "inverter",
     setting: "max_grid_charging_current",

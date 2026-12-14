@@ -15,7 +15,7 @@ const snap = (
   state = 1,
   time = "2026-10-13 12:00:00",
 ) =>
-  fake<Snapshot>({
+  fake<Snapshot & { snapshot: NonNullable<Snapshot["snapshot"]> }>({
     device: { deviceSn: sn },
     snapshot: { dataTimeStr: time, battSoc: soc, bmsPower: power, bmsChargingState: state },
   });

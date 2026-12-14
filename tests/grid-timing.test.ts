@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { gridTiming } from "../src/domain/grid-timing.js";
-import type { VendorData } from "../src/domain/types.js";
-const point = (time: string, gridOn: boolean | null): VendorData => ({
+const point = (time: string, gridOn: boolean | null) => ({
   observedAt: "2026-10-12T" + time + ":00+01:00",
   gridOn,
 });

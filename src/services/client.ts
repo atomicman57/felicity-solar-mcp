@@ -5,6 +5,7 @@ import type {
   ChartQuery,
   Device,
   Page,
+  Plant,
   RequestOptions,
   SessionCache,
   Snapshot,
@@ -47,8 +48,8 @@ export class FelicityClient implements SolarClient {
   expiry: number;
   queue: Promise<unknown>;
   last: number;
-  inflight = new Map<string, Promise<VendorData>>();
-  cache = new Map<string, { at: number; value: VendorData }>();
+  inflight = new Map<string, Promise<unknown>>();
+  cache = new Map<string, { at: number; value: unknown }>();
   authJob: Promise<void> | null = null;
   constructor({
     user = process.env.FELICITY_USER,
@@ -78,11 +79,11 @@ export class FelicityClient implements SolarClient {
   stamp() {
     return new Date().toLocaleString("sv-SE", { timeZone: this.timeZone });
   }
-  async request(
+  async request<T = unknown>(
     endpoint: string,
     body?: unknown,
     { method = "POST", login = false, retry = 0, allowRetry = true }: RequestOptions = {},
-  ): Promise<VendorData> {
+  ): Promise<T> {
     const signal = this.abortSignal;
     if (signal?.aborted)
       throw signal.reason || new DOMException("Collection deadline exceeded", "TimeoutError");
@@ -126,7 +127,7 @@ export class FelicityClient implements SolarClient {
         this.expiry = 0;
         this.sessionChecked = true;
         await this.sessionCache?.save(null).catch(() => {});
-        return this.request(endpoint, body, { method, retry: 1, allowRetry });
+        return this.request<T>(endpoint, body, { method, retry: 1, allowRetry });
       }
       if (
         allowRetry &&
@@ -135,7 +136,7 @@ export class FelicityClient implements SolarClient {
         /frequen|too many/i.test(result.message || "")
       ) {
         await new Promise((r) => setTimeout(r, 3000 * 2 ** retry));
-        return this.request(endpoint, body, {
+        return this.request<T>(endpoint, body, {
           method,
           login,
           retry: retry + 1,
@@ -146,7 +147,7 @@ export class FelicityClient implements SolarClient {
         `Felicity rejected request (${result.code}); check account permissions or session.`,
       );
     }
-    return login ? result.data : redact(result.data);
+    return (login ? result.data : redact(result.data)) as T;
   }
   async authenticate() {
     if (this.token && Date.now() < this.expiry) return;
@@ -166,7 +167,7 @@ export class FelicityClient implements SolarClient {
           "Configure FELICITY_USER and FELICITY_PASS using a secret manager.",
         );
       const key = this.publicKey || (await readFile(new URL("../public-key.pem", import.meta.url)));
-      const d = await this.request(
+      const d: unknown = await this.request(
         "/userlogin",
         {
           userName: this.user,
@@ -178,7 +179,8 @@ export class FelicityClient implements SolarClient {
         },
         { login: true },
       );
-      if (typeof d?.token !== "string") throw new ProviderError("No session returned by Felicity.");
+      if (!d || typeof d !== "object" || !("token" in d) || typeof d.token !== "string")
+        throw new ProviderError("No session returned by Felicity.");
       this.token = d.token;
       this.expiry = Date.now() + 5 * 3600000;
       await this.sessionCache?.save({ token: this.token!, expiry: this.expiry }).catch(() => {});
@@ -191,8 +193,8 @@ export class FelicityClient implements SolarClient {
   }
   async memo<T>(key: string, ttl: number, fn: () => Promise<T>): Promise<T> {
     const old = this.cache.get(key);
-    if (old && Date.now() - old.at < ttl) return old.value;
-    if (this.inflight.has(key)) return this.inflight.get(key)!;
+    if (old && Date.now() - old.at < ttl) return old.value as T;
+    if (this.inflight.has(key)) return this.inflight.get(key)! as Promise<T>;
     const p = fn();
     this.inflight.set(key, p);
     try {
@@ -209,14 +211,14 @@ export class FelicityClient implements SolarClient {
   ): Promise<Page<T>> {
     const all: T[] = [];
     for (let pageNum = 1; pageNum <= 100; pageNum++) {
-      const d = await this.request(endpoint, {
+      const d = await this.request<{ dataList?: unknown; total?: unknown }>(endpoint, {
         ...body,
         pageNum,
         pageSize: 100,
       });
       const rows = d?.dataList;
       if (!Array.isArray(rows)) throw new ProviderError("Unexpected Felicity pagination response.");
-      all.push(...rows);
+      all.push(...(rows as T[]));
       if (rows.length < 100 || (Number(d.total) > 0 && all.length >= Number(d.total)))
         return { items: all, complete: true };
     }
@@ -227,7 +229,7 @@ export class FelicityClient implements SolarClient {
     };
   }
   plants() {
-    return this.memo("plants", 60000, () => this.pages("/plant/list_condition_plant"));
+    return this.memo("plants", 60000, () => this.pages<Plant>("/plant/list_condition_plant"));
   }
   devices(plantId?: string) {
     return this.memo("devices:" + plantId, 60000, () =>
@@ -242,7 +244,7 @@ export class FelicityClient implements SolarClient {
     if (!(await this.plants()).items.some((p) => String(p.id) === id))
       throw new AccessError("Plant is not accessible to this account.");
     return this.memo("plant:" + id, 60000, () =>
-      this.request("/plant/plantDetails", {
+      this.request<Plant>("/plant/plantDetails", {
         plantId: id,
         currentDateStr: this.stamp(),
       }),
@@ -258,7 +260,7 @@ export class FelicityClient implements SolarClient {
     return this.memo("snapshot:" + sn, 15000, async () => ({
       device: d,
       fetchedAt: new Date().toISOString(),
-      snapshot: await this.request("/device/get_device_snapshot", {
+      snapshot: await this.request<Snapshot["snapshot"]>("/device/get_device_snapshot", {
         deviceSn: sn,
         deviceType: d.deviceType,
         dateStr: this.stamp(),
@@ -288,7 +290,7 @@ export class FelicityClient implements SolarClient {
       field: fields,
     };
     return this.memo("chart:" + JSON.stringify(body), 30000, () =>
-      this.request("/storageRealtimeData/chart_storageRealtimeData_mate", body),
+      this.request<Chart>("/storageRealtimeData/chart_storageRealtimeData_mate", body),
     );
   }
 }

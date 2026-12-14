@@ -1,6 +1,6 @@
 import type { Session, SessionCache } from "../domain/types.js";
 import type { Env } from "../env.js";
-interface SessionRecord {
+export interface SessionRecord {
   version: number;
   iv: string;
   ciphertext: string;
