@@ -1,1 +1,1 @@
-export const noUtilityDays: ReadonlySet<string>;
+export function getNoUtilityDays(value?: string): ReadonlySet<string>;

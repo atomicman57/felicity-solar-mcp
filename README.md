@@ -56,6 +56,8 @@ npm start
 
 Provide `FELICITY_USER` and `FELICITY_PASS` through your secret manager's process launcher. The server reads these at startup; it never writes them to disk. Do not put credentials in source, committed `.env` files, MCP configuration, URLs or logs. `FELICITY_TIMEZONE` defaults to `Africa/Lagos` and controls API wall-clock queries.
 
+Optional `FELICITY_NO_UTILITY_DAYS` (process environment or Worker variable) is a comma-separated list of owner-confirmed no-utility-power exceptions, for example `plant-demo-1:2026-10-20,plant-demo-2:2026-10-21`. It defaults to empty. Matching plant/date pairs exclude AC input from grid totals while preserving raw observations.
+
 For Claude, Cursor, Codex or another stdio client, configure a secret-manager launcher that injects the two variables and executes `node /absolute/path/to/dist/node/server.js`:
 
 ```json
