@@ -1,20 +1,25 @@
-The adjacent `worker-replay.json` was recorded against the JavaScript Worker at
-PR base commit `0b289840365365df9d8cb5afdd6becf06d92b669` using the test
-`tests/legacy-worker.test.ts`. All data, OAuth material and vendor responses are
-synthetic. No live vendor or Cloudflare resource is used.
-
-To reproduce the reference, extract that commit into a temporary directory with
-access to this checkout's installed dependencies, bundle its Worker with
-`wrangler deploy --dry-run --outdir <absolute-bundle-dir>`, then run:
+`worker-replay.json` is the reference for the JavaScript Worker at base commit
+`0b289840365365df9d8cb5afdd6becf06d92b669`. Verify that provenance from the
+repository root after `npm ci`:
 
 ```sh
-SKIP_WORKER_BUILD=1 LEGACY_WORKER_BUNDLE=<absolute-bundle-dir> RECORD_LEGACY_WORKER=1 npx vitest run tests/legacy-worker.test.ts
+python3 scripts/contract/verify-worker-replay.py
 ```
 
-Normal CI replays the committed fixture through the current Worker. The replay
-pins stored daily/pattern analysis, real vendor-client routing, OAuth refresh,
-and the Worker-added control review URL and next-step instructions. Random plan
-IDs are replaced with `<id>`; current health and probabilistic forecasts are
-excluded from the historical pattern comparison. Vendor endpoints, query parameters, request bodies and ordering are
-recorded; the random RSA login payload and current device-local request time are
-normalized. The rest of the tool catalog is covered by `mcp-contract.json`.
+The script archives that exact Git commit into a temporary directory, links the
+current installed dependencies, bundles the original JavaScript Worker with
+`wrangler deploy --dry-run`, and runs the current
+`tests/contract/legacy-worker.test.ts` against that bundle. The test compares its
+results with the committed fixture. The script never overwrites the fixture and
+explicitly disables recording. Temporary files are removed on success or failure.
+No live vendor or Cloudflare resource is used: Miniflare intercepts vendor calls,
+and all storage, OAuth material and vendor responses are synthetic.
+
+Normal CI replays the same fixture through the current TypeScript Worker. The
+replay pins stored daily/pattern analysis, real vendor-client routing, OAuth
+refresh, and the Worker-added control review URL and next-step instructions.
+Random plan IDs are replaced with `<id>`; current health and probabilistic
+forecasts are excluded from the historical pattern comparison. Vendor endpoints,
+query parameters, request bodies and ordering are recorded; the random RSA login
+payload and current device-local request time are normalized. The rest of the
+tool catalog is covered by `mcp-contract.json`.
