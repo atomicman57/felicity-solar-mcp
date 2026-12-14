@@ -23,9 +23,18 @@ test("built stdio entry logs in with the packaged PEM and completes a real MCP t
     },
     stderr: "pipe",
   });
+  let diagnostics = "";
+  transport.stderr?.on("data", (data) => {
+    diagnostics += String(data);
+  });
   const client = new Client({ name: "built-entry-test", version: "1" });
   try {
     await client.connect(transport);
+    const catalog = await client.listTools();
+    expect(catalog.tools).toHaveLength(18);
+    expect(diagnostics).toContain('"exceptionsConfigured":false');
+    expect(diagnostics).not.toContain("synthetic-password");
+    expect(catalog.tools.map((tool) => tool.name)).toContain("list_plants");
     const result = await client.callTool({ name: "list_plants", arguments: {} });
     expect(result.isError).toBeUndefined();
     expect(JSON.stringify(result)).toContain("built-entry-plant");

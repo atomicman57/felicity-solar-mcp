@@ -58,3 +58,18 @@ describe("private correction config", () => {
     expect(() => readConfig({ FELICITY_MCP_PORT: "0" })).toThrow("FELICITY_MCP_PORT");
   });
 });
+
+test("unset exceptions warn once without values; empty explicitly configures no exceptions", async () => {
+  vi.resetModules();
+  const { readConfig: freshConfig } = await import("../../src/config.js");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(freshConfig({}).exceptionsConfigured).toBe(false);
+    expect(freshConfig({}).noUtilityDays.size).toBe(0);
+    expect(freshConfig({ FELICITY_NO_UTILITY_DAYS: "" }).exceptionsConfigured).toBe(true);
+    expect(freshConfig({ FELICITY_NO_UTILITY_DAYS: "" }).noUtilityDays.size).toBe(0);
+    expect(warn.mock.calls).toEqual([[JSON.stringify({ event: "no_utility_days_unset" })]]);
+  } finally {
+    warn.mockRestore();
+  }
+});

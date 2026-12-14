@@ -11,7 +11,11 @@ test("owner access, origin checks and anonymous data boundaries", { timeout: 120
   try {
     const loginBody = JSON.stringify({ username: user, password });
     const health = await call("/health");
-    assert.equal(health.status, 200, await health.text());
+    assert.equal(health.status, 200, await health.clone().text());
+    assert.equal(
+      ((await health.json()) as { exceptionsConfigured: boolean }).exceptionsConfigured,
+      false,
+    );
     const anonymous = (await (await call("/api/status")).json()) as {
       connected: boolean;
       plants: unknown[];

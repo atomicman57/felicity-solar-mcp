@@ -10,11 +10,14 @@ export const sampleSchema = z
     date: z.string(),
     time: z.string(),
     minute: z.number().int().min(0).max(1439),
-    pv: numeric,
-    grid: numeric,
-    load: numeric,
-    soc: numeric,
-    gridOn: z.boolean().nullable(),
+    pv: numeric.optional().transform((value) => value ?? null),
+    grid: numeric.optional().transform((value) => value ?? null),
+    load: numeric.optional().transform((value) => value ?? null),
+    soc: numeric.optional().transform((value) => value ?? null),
+    gridOn: z
+      .boolean()
+      .nullish()
+      .transform((value) => value ?? null),
     voltage: numeric.optional(),
     temp: numeric.optional(),
     charge: numeric.optional(),

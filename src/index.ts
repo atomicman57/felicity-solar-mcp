@@ -105,6 +105,7 @@ const defaultHandler = {
         service: "Felicity Solar",
         ready: Boolean(env.FELICITY_USER && env.FELICITY_PASS),
         cloud: true,
+        exceptionsConfigured: env.FELICITY_NO_UTILITY_DAYS !== undefined,
       });
     if (u.pathname === "/authorize") return authorize(req, env);
     if (u.pathname === "/controls/review") return reviewControl(req, env);
