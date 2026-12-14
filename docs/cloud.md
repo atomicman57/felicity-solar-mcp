@@ -9,7 +9,7 @@ This is a single-owner deployment. Use your own Cloudflare account and one Felic
 - One Worker with static dashboard assets and a once-per-minute Cron Trigger.
 - One SQLite Durable Object, `SolarStore`, holding inventory, compressed measurements, daily analysis and the collection queue.
 - One D1 database, `MCP_STORAGE`, holding OAuth clients, grants and owner sessions.
-- Worker secrets `FELICITY_USER` and `FELICITY_PASS` for the owner account.
+- Worker secrets `FELICITY_USER` and `FELICITY_PASS` for the owner account, plus `FELICITY_NO_UTILITY_DAYS` for private exception days.
 - Variable `PUBLIC_ORIGIN`, the canonical HTTPS origin, without a trailing slash or path.
 
 The committed `wrangler.jsonc` contains a placeholder D1 database ID. Copy it to the ignored `wrangler.local.jsonc`, replace that ID with your D1 database ID and add your personal `account_id` and `vars.PUBLIC_ORIGIN`. Keep the Durable Object binding and migration intact. Do not commit your local configuration or private account data.
@@ -24,12 +24,12 @@ npx wrangler d1 create felicity-solar-storage
 npx wrangler d1 execute MCP_STORAGE --remote --config wrangler.local.jsonc --file cloud/d1-schema.sql
 ```
 
-Supply the two Felicity secrets through your secret manager to `wrangler secret bulk --config wrangler.local.jsonc` on standard input, as a JSON object with keys `FELICITY_USER` and `FELICITY_PASS`. Do not create a plaintext credential file, include secret values in command arguments, or print the JSON. A central encrypted credential helper can launch Wrangler with the Cloudflare token and stream the Felicity object directly to its stdin. A first deployment without the Felicity secrets is safe: account data remains inaccessible and `/health` reports `ready: false`.
+Supply the Felicity credentials and private exception-day secret through your secret manager to `wrangler secret bulk --config wrangler.local.jsonc` on standard input, as a JSON object with keys `FELICITY_USER`, `FELICITY_PASS` and `FELICITY_NO_UTILITY_DAYS`. Do not create a plaintext credential file, include secret values in command arguments, or print the JSON. A central encrypted credential helper can launch Wrangler with the Cloudflare token and stream the Felicity object directly to its stdin. A first deployment without the Felicity secrets is safe: account data remains inaccessible and `/health` reports `ready: false`.
 
 After configuration and secrets are in place:
 
 ```sh
-npx wrangler deploy --config wrangler.local.jsonc
+npm run cloud:deploy
 ```
 
 Check your Cloudflare plan's current [Worker limits](https://developers.cloudflare.com/workers/platform/limits/) and [Durable Object limits](https://developers.cloudflare.com/durable-objects/platform/limits/), plus D1 quotas before enabling continuous collection. This project does not automatically purchase or upgrade a plan.
@@ -42,7 +42,7 @@ Use `https://YOUR-CLOUD-ORIGIN/mcp` as the remote MCP URL in clients that suppor
 
 | Scope            | Access                                                                                         |
 | ---------------- | ---------------------------------------------------------------------------------------------- |
-| `solar:read`     | The 15 read-only MCP tools, including raw account telemetry and history; also widget summaries |
+| `solar:read`     | The 16 read-only MCP tools, including raw account telemetry and history; also widget summaries |
 | `solar:write` | Apply explicitly requested charging-current limits directly; prepare other settings for exact in-chat confirmation (five-minute expiry). Device actions retain owner-page approval. |
 | `widget:read`    | `/api/widget` summaries only; cannot call MCP tools                                            |
 | `offline_access` | Allows the connection to request a refresh token                                               |
@@ -84,3 +84,8 @@ Discovery advertises both solar scopes so clients connecting to the full MCP can
 ### Deployment from Blessing’s Mac
 
 Run `npm run cloud:deploy`. The helper reads the existing `cloudflare-deploy` document from the encrypted central credential store and supplies the API key and account email only to the Wrangler child process. It does not print or save credentials. The separate `cloudflare-felicity-solar` token was rejected by Cloudflare and is not used by this deployment helper. The helper uses `wrangler.local.jsonc`, preserving the existing Worker, D1 database, Durable Object, secrets, and schedule.
+
+
+### Required private exception preflight
+
+Before upgrading, migrate the private exception list to a Worker **secret** through the same credential-manager path as the Felicity credentials: `wrangler secret bulk --config wrangler.local.jsonc`. Do not use `wrangler.jsonc` vars (would commit plant IDs), or dashboard vars (`wrangler deploy` wipes them without `keep_vars`). `npm run cloud:deploy` builds shared browser logic and checks `wrangler secret list --format json` names, never values, before deploying. Authentication/list failures and a missing secret block deployment. Only an installation without exceptions should use `python3 scripts/deploy-cloud.py --no-exceptions`. See the [upgrade instructions](../README.md#required-upgrade-private-no-utility-days) for a placeholder command. The flag prints a loud bypass line. Direct `wrangler deploy` bypasses preflight; use `scripts/deploy-cloud.py` for deployment.

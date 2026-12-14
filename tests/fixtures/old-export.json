@@ -1,0 +1,11 @@
+{
+  "plantId": "test-plant",
+  "days": [{
+    "date": "2024-02-29",
+    "samples": [
+      { "date": "2024-02-29", "time": "12:00", "minute": 720 },
+      { "date": "2024-02-29", "time": "12:05", "minute": 725, "pv": null, "grid": null, "load": null, "soc": null, "gridOn": null },
+      { "date": "2024-02-29", "time": "12:10", "minute": 730, "pv": 0, "grid": 0, "load": 0, "soc": 0, "gridOn": false }
+    ]
+  }]
+}

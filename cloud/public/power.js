@@ -12,14 +12,4 @@ export function powerRecord(samples, limit=1440) {
  return {hours,windows};
 }
 
-// Integrate measured import only. Missing readings are unknown; export is not
-// energy received from the grid. The current five-minute interval is capped.
-export function gridEnergy(samples, limit=1440){
- let kwh=0,knownHours=0;
- for(const s of samples){
-  const minutes=Math.max(0,Math.min(5,limit-s.minute));
-  if(!minutes||s.grid===null||s.grid===undefined||s.grid===''||!Number.isFinite(Number(s.grid)))continue;
-  knownHours+=minutes/60;kwh+=Math.max(0,Number(s.grid))*minutes/60000;
- }
- return {kwh:knownHours>0?kwh:null,knownHours};
-}
+export { gridEnergy } from './grid-energy.js';
