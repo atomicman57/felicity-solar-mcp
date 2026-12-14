@@ -197,11 +197,27 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         // When installed, launchd owns restart recovery; avoid starting a competing server.
         let agent = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/com.blessing.felicity-solar.server.plist")
         guard !FileManager.default.fileExists(atPath: agent.path) else { return }
-        let project = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/personal projects/felicity solar", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: project.appendingPathComponent("server.mjs").path), let node = ["/opt/homebrew/bin/node", "/usr/local/bin/node"].first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return }
-        let process = Process(); process.executableURL = URL(fileURLWithPath: node); process.arguments = [project.appendingPathComponent("server.mjs").path]; process.currentDirectoryURL = project
+        let configuredPath = [ProcessInfo.processInfo.environment["FELICITY_SERVER_PATH"], UserDefaults.standard.string(forKey: "localServerPath")]
+            .compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let defaultEntry = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("code/felicity-solar-mcp/dist/node/server.js")
+        if let configuredPath, !configuredPath.hasPrefix("/") {
+            NSLog("Local backend not started: localServerPath or FELICITY_SERVER_PATH must be absolute.")
+            return
+        }
+        let entry = configuredPath.map { URL(fileURLWithPath: $0) } ?? defaultEntry
+        guard FileManager.default.fileExists(atPath: entry.path) else {
+            NSLog("Local backend not started: server entry missing. Build the Node entry and configure localServerPath or FELICITY_SERVER_PATH for this installation.")
+            return
+        }
+        guard let node = ["/opt/homebrew/bin/node", "/usr/local/bin/node"].first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+            NSLog("Local backend not started: Node executable unavailable. Install Node in a supported location.")
+            return
+        }
+        let process = Process(); process.executableURL = URL(fileURLWithPath: node); process.arguments = [entry.path]; process.currentDirectoryURL = entry.deletingLastPathComponent()
         process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
-        do { try process.run(); backend = process } catch { }
+        do { try process.run(); backend = process } catch {
+            NSLog("Local backend not started: process launch failed. Check the Node installation and configured server entry permissions.")
+        }
     }
 }
 #endif

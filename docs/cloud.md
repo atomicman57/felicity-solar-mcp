@@ -81,7 +81,7 @@ See the [controls workflow](../README.md#inverter-controls-cloud). Read-only gra
 Discovery advertises both solar scopes so clients connecting to the full MCP can request control proposals. Consent still lists both permissions separately; explicit read-only grants and existing tokens stay read-only.
 
 
-### Deployment from Blessing’s Mac
+### Deployment from the owner's Mac
 
 Run `npm run cloud:deploy`. The helper reads the existing `cloudflare-deploy` document from the encrypted central credential store and supplies the API key and account email only to the Wrangler child process. It does not print or save credentials. The separate `cloudflare-felicity-solar` token was rejected by Cloudflare and is not used by this deployment helper. The helper uses `wrangler.local.jsonc`, preserving the existing Worker, D1 database, Durable Object, secrets, and schedule.
 
@@ -89,3 +89,43 @@ Run `npm run cloud:deploy`. The helper reads the existing `cloudflare-deploy` do
 ### Required private exception preflight
 
 Before upgrading, migrate the private exception list to a Worker **secret** through the same credential-manager path as the Felicity credentials: `wrangler secret bulk --config wrangler.local.jsonc`. Do not use `wrangler.jsonc` vars (would commit plant IDs), or dashboard vars (`wrangler deploy` wipes them without `keep_vars`). `npm run cloud:deploy` builds shared browser logic and checks `wrangler secret list --format json` names, never values, before deploying. Authentication/list failures and a missing secret block deployment. Only an installation without exceptions should use `python3 scripts/deploy-cloud.py --no-exceptions`. See the [upgrade instructions](../README.md#required-upgrade-private-no-utility-days) for a placeholder command. The flag prints a loud bypass line. Direct `wrangler deploy` bypasses preflight; use `scripts/deploy-cloud.py` for deployment.
+
+
+### Local configuration security
+
+`AGENT_CREDENTIAL_HELPER` overrides the Python credential helper path used by
+`scripts/deploy-cloud.py`. Loading the helper executes whatever Python file that
+path points to with the deploying user's privileges. Use only a trusted path and
+protect the file and its parent directories from untrusted writes. Never accept
+this path from request data or another untrusted source.
+
+### Dashboard default plant
+
+The dashboard reads an optional `data-default-plant-id` attribute on the `<html>`
+element in `cloud/public/index.html`. Keep the committed default unset. For a
+private installation, supply an accessible plant ID in the locally served HTML;
+do not commit private plant IDs. An existing selection takes precedence, then a
+matching configured ID, then the first returned plant. An unavailable configured
+ID also falls back to the first plant.
+
+### Mac local backend launcher
+
+The menu bar app reads the absolute server entry path from the
+`FELICITY_SERVER_PATH` environment variable, then the `localServerPath` UserDefaults
+string in the app's standard defaults. Empty values are ignored. The default is
+`~/code/felicity-solar-mcp/dist/node/server.js`; build the Node entry first.
+The working directory is the entry's parent. Configure only a trusted local
+JavaScript entry: launching it executes code with the app user's privileges.
+The existing launchd agent takes precedence over this fallback launcher.
+
+Existing installations that relied on the former hardcoded launcher path must
+build the Node entry and set its absolute path before upgrading:
+
+```sh
+defaults write com.blessing.FelicitySolar localServerPath "<path>"
+```
+
+Replace `<path>` with the trusted absolute path to `dist/node/server.js`.
+Restart the app after changing this setting. Missing entries, relative configured
+paths, unavailable Node executables and launch failures produce diagnostics
+without logging the configured path or exception details.
