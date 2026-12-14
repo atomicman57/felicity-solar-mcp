@@ -2,13 +2,19 @@ import { ValidationError } from "./lib/errors.js";
 import { DEFAULT_TIME_ZONE, isCalendarDate } from "./lib/dates.js";
 export { DEFAULT_TIME_ZONE } from "./lib/dates.js";
 let cachedRaw: string | undefined;
+let cacheInitialized = false;
+let warnedUnset = false;
 let cachedDays: ReadonlySet<string> = new Set();
 /** Only the current raw value is retained. Warnings never include identifiers. */
-export function getNoUtilityDays(raw: string = ""): ReadonlySet<string> {
-  if (raw === cachedRaw) return cachedDays;
+export function getNoUtilityDays(raw?: string): ReadonlySet<string> {
+  if (raw === undefined && !warnedUnset) {
+    console.warn(JSON.stringify({ event: "no_utility_days_unset" }));
+    warnedUnset = true;
+  }
+  if (cacheInitialized && raw === cachedRaw) return cachedDays;
   const days = new Set<string>();
   const rejected: number[] = [];
-  if (raw.trim())
+  if (raw?.trim())
     raw.split(",").forEach((entry, index) => {
       const value = entry.trim();
       const match = /^[^:\s]+:(\d{4}-\d{2}-\d{2})$/.exec(value);
@@ -23,6 +29,7 @@ export function getNoUtilityDays(raw: string = ""): ReadonlySet<string> {
         positions: rejected,
       }),
     );
+  cacheInitialized = true;
   cachedRaw = raw;
   cachedDays = days;
   return cachedDays;
@@ -52,7 +59,8 @@ export function readConfig(env: ConfigEnv) {
     user: env.FELICITY_USER,
     pass: env.FELICITY_PASS,
     timeZone: validateTimeZone(env.FELICITY_TIMEZONE || DEFAULT_TIME_ZONE),
-    noUtilityDays: getNoUtilityDays(env.FELICITY_NO_UTILITY_DAYS ?? ""),
+    noUtilityDays: getNoUtilityDays(env.FELICITY_NO_UTILITY_DAYS),
+    exceptionsConfigured: env.FELICITY_NO_UTILITY_DAYS !== undefined,
     port: localPort(env.FELICITY_MCP_PORT),
   };
 }

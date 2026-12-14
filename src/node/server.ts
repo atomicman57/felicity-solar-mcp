@@ -11,6 +11,9 @@ import { readConfig } from "../config.js";
 import { FelicityClient } from "../vendor/felicity-client.js";
 export async function start(): Promise<void> {
   const config = readConfig(process.env);
+  console.error(
+    JSON.stringify({ event: "mcp_starting", exceptionsConfigured: config.exceptionsConfigured }),
+  );
   const client = new FelicityClient(config);
   if (process.argv.includes("--http")) {
     const port = config.port;

@@ -26,3 +26,26 @@ test("private store input rejects malformed control values and unknown RPC metho
       .success,
   ).toBe(false);
 });
+
+test("old exports accept missing and null observations while preserving zero and false", async () => {
+  const { default: archive } = await import("../fixtures/old-export.json", {
+    with: { type: "json" },
+  });
+  const parsed = importSchema.parse(archive);
+  for (const sample of parsed.days[0]!.samples.slice(0, 2)) {
+    expect(sample).toMatchObject({ pv: null, grid: null, load: null, soc: null, gridOn: null });
+  }
+  expect(parsed.days[0]!.samples[2]).toMatchObject({
+    pv: 0,
+    grid: 0,
+    load: 0,
+    soc: 0,
+    gridOn: false,
+  });
+  expect(() =>
+    importSchema.parse({
+      ...archive,
+      days: [{ date: "2024-02-29", samples: [{ ...archive.days[0]!.samples[0], pv: "bad" }] }],
+    }),
+  ).toThrow();
+});
