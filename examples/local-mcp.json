@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "felicity-solar": {
+      "command": "/absolute/path/to/your-secret-manager-launcher",
+      "args": ["node", "/absolute/path/to/dist/node/server.js"],
+      "env": {
+        "FELICITY_TIMEZONE": "Africa/Lagos",
+        "FELICITY_NO_UTILITY_DAYS": "plant-demo-1:2026-10-20"
+      }
+    }
+  }
+}

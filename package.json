@@ -13,14 +13,15 @@
   "scripts": {
     "start": "node dist/node/server.js",
     "test": "vitest run",
-    "cloud:build": "wrangler deploy --dry-run --outdir local/cloud-build",
-    "cloud:deploy": "python3 scripts/deploy-cloud.py",
-    "typecheck": "tsc --noEmit",
+    "cloud:build": "npm run build:browser && wrangler deploy --dry-run --outdir local/cloud-build",
+    "cloud:deploy": "npm run build:browser && python3 scripts/deploy-cloud.py",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "build": "npm run build:node && npm run cloud:build",
-    "build:node": "tsc -p tsconfig.build.json && cp src/public-key.pem dist/public-key.pem && cp src/generator.mjs dist/generator.mjs",
-    "prepack": "npm run build:node"
+    "build:node": "tsc -p tsconfig.build.json && cp src/public-key.pem dist/public-key.pem",
+    "prepack": "npm run build:node",
+    "build:browser": "tsx scripts/build-browser.ts"
   },
   "files": [
     "dist",

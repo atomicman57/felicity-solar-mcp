@@ -1,9 +1,10 @@
+import { ValidationError } from "../lib/errors.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { analyze, normalize, summarize } from "../domain/analytics.js";
 import type { SolarClient } from "../domain/types.js";
 import { errorMessage } from "../lib/errors.js";
-import { FelicityClient } from "../services/client.js";
+import { FelicityClient } from "../vendor/felicity-client.js";
 import { registerTool } from "./register.js";
 export interface ToolOverrides {
   get_grid_patterns?: (args: {
@@ -19,15 +20,10 @@ export interface ToolOverrides {
   }) => unknown;
   [name: string]: ((args: never) => unknown) | undefined;
 }
-const client = new FelicityClient();
+import { DATE_PATTERN, isCalendarDate, DEFAULT_TIME_ZONE } from "../lib/dates.js";
+import type { AnalysisOptions } from "../domain/analytics.js";
 const id = z.string().min(1).max(100),
-  date = z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .refine(
-      (s) => !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s,
-      "Valid calendar date required",
-    );
+  date = z.string().regex(DATE_PATTERN).refine(isCalendarDate, "Valid calendar date required");
 const page = z.number().int().min(1).max(10000).default(1),
   size = z.number().int().min(1).max(100).default(100);
 const scope = { plantId: id.optional(), deviceSn: id.optional() };
@@ -37,7 +33,7 @@ async function select(
   a: { plantId?: string | undefined; deviceSn?: string | undefined },
 ) {
   if (Boolean(a.plantId) === Boolean(a.deviceSn))
-    throw new Error("Provide exactly one of plantId or deviceSn.");
+    throw new ValidationError("Provide exactly one of plantId or deviceSn.");
   if (a.plantId) await c.plant(a.plantId);
   else await c.device(a.deviceSn);
 }
@@ -51,7 +47,7 @@ function alarmFilters(a: {
       ? Date.parse(a.startDate + "T00:00:00Z")
       : Date.now() - 30 * 86400000,
     rightDate = a.endDate ? Date.parse(a.endDate + "T23:59:59Z") : Date.now();
-  if (leftDate > rightDate) throw new Error("Start date must precede end date.");
+  if (leftDate > rightDate) throw new ValidationError("Start date must precede end date.");
   return {
     pageNum: a.pageNum,
     pageSize: a.pageSize,
@@ -64,7 +60,11 @@ function alarmFilters(a: {
     rightDate,
   };
 }
-export function createServer(c: SolarClient = client, overrides: ToolOverrides = {}) {
+export function createServer(
+  c: SolarClient = new FelicityClient(),
+  overrides: ToolOverrides = {},
+  analysis: AnalysisOptions = {},
+) {
   const s = new McpServer({ name: "felicity-solar-data", version: "0.2.0" });
   const tool = <S extends z.ZodRawShape>(
     name: string,
@@ -288,7 +288,7 @@ export function createServer(c: SolarClient = client, overrides: ToolOverrides =
       includeSamples: z.boolean().default(false),
     },
     async (a) => {
-      const day = await dayAnalysis(c, a.plantId, a.date || dateDefault(c));
+      const day = await dayAnalysis(c, a.plantId, a.date || dateDefault(c), analysis);
       if (!a.includeSamples) delete (day as { samples?: unknown }).samples;
       return day;
     },
@@ -305,13 +305,13 @@ export function createServer(c: SolarClient = client, overrides: ToolOverrides =
     async (a) => {
       const n = Math.round((Date.parse(a.endDate) - Date.parse(a.startDate)) / 86400000) + 1;
       if (n < 1 || n > 31)
-        throw new Error(
+        throw new ValidationError(
           "Request an ordered range of 1–31 days; use adjacent ranges for longer history.",
         );
       const days = [];
       for (let i = 0; i < n; i++) {
         const d = new Date(Date.parse(a.startDate) + i * 86400000).toISOString().slice(0, 10);
-        days.push(await dayAnalysis(c, a.plantId, d));
+        days.push(await dayAnalysis(c, a.plantId, d, analysis));
       }
       const result = analyze(days);
       if (!a.includeSamples)
@@ -319,7 +319,7 @@ export function createServer(c: SolarClient = client, overrides: ToolOverrides =
       return {
         ...result,
         assumptions: {
-          timezone: "Africa/Lagos",
+          timezone: c.timeZone,
           sampleMinutes: 5,
           gridThresholdVolts: 90,
           peakThreshold: 0.9,
@@ -331,9 +331,14 @@ export function createServer(c: SolarClient = client, overrides: ToolOverrides =
   );
   return s;
 }
-async function dayAnalysis(c: SolarClient, plantId: string, date: string) {
-  if (c.timeZone !== "Africa/Lagos")
-    throw new Error(
+async function dayAnalysis(
+  c: SolarClient,
+  plantId: string,
+  date: string,
+  analysis: AnalysisOptions,
+) {
+  if (c.timeZone !== DEFAULT_TIME_ZONE)
+    throw new ValidationError(
       "Analysis currently supports Africa/Lagos. Use raw charts for other timezones.",
     );
   const power = await c.chart({ plantId, date }),
@@ -347,5 +352,9 @@ async function dayAnalysis(c: SolarClient, plantId: string, date: string) {
         fields: ["acRInVolt", "devTempMin"],
       }),
     );
-  return summarize(date, normalize(date, power, soc, volts), power.pvOutputKwh);
+  return summarize(date, normalize(date, power, soc, volts), power.pvOutputKwh, new Date(), {
+    ...analysis,
+    plantId,
+    timeZone: c.timeZone,
+  });
 }

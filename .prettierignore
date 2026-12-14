@@ -9,5 +9,4 @@ scripts/contract/*.mjs
 *.md
 wrangler*.jsonc
 migrations/
-src/generator.mjs
 apple/

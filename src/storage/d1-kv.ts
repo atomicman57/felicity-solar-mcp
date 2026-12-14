@@ -1,3 +1,5 @@
+import { encodeBase64 as encode, decodeBase64 as decode } from "../lib/base64.js";
+import { ValidationError } from "../lib/errors.js";
 // KV-compatible storage backed only by D1 after migration. Values remain bytes.
 // The OAuth provider talks to this through the `OAUTH_KV` binding name.
 import type { Env, StorageEnv } from "../env.js";
@@ -56,15 +58,6 @@ export interface KvStore {
 
 const MAX_VALUE_BYTES = 1_400_000;
 const now = () => Math.floor(Date.now() / 1000);
-
-const encode = (bytes: Uint8Array): string => {
-  let value = "";
-  for (let i = 0; i < bytes.length; i += 8192)
-    value += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  return btoa(value);
-};
-const decode = (value: string): Uint8Array<ArrayBuffer> =>
-  Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
 
 async function bytesOf(value: KvValue): Promise<Uint8Array> {
   if (typeof value === "string") return new TextEncoder().encode(value);
@@ -179,7 +172,7 @@ export class D1KV implements KvStore {
         prefix: string;
         after: string;
       };
-      if (parsed.prefix !== prefix) throw new Error("Cursor prefix mismatch");
+      if (parsed.prefix !== prefix) throw new ValidationError("Cursor prefix mismatch");
       after = parsed.after;
     }
     // An indexed range, rather than a full-table LIKE scan on every request.
@@ -242,7 +235,8 @@ export class D1KV implements KvStore {
 
 /** Returns env with `OAUTH_KV` served from D1 (the provider's storage contract). */
 export function withD1Storage(env: Env): StorageEnv {
-  if (!(env as Partial<Env>).MCP_STORAGE) throw new Error("MCP_STORAGE D1 binding is required");
+  if (!(env as Partial<Env>).MCP_STORAGE)
+    throw new ValidationError("MCP_STORAGE D1 binding is required");
   // Boundary cast: D1KV implements the subset of KVNamespace the provider uses.
   return { ...env, OAUTH_KV: new D1KV(env.MCP_STORAGE) as unknown as KVNamespace };
 }

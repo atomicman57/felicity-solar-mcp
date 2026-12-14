@@ -1,8 +1,8 @@
 import type { McpServer, ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { mcpError } from "../lib/errors.js";
-import { redact } from "../services/client.js";
+import { mcpError } from "./errors.js";
+import { redact } from "../lib/redact.js";
 
 /** The SDK validates the raw shape before invoking the inferred handler. */
 export function registerTool<S extends z.ZodRawShape>(

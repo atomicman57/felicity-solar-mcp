@@ -18,8 +18,8 @@ export function batteryRuntime(
         (b) => b.deviceType === "BP" && String(b.parentId) === String(inv.id),
       );
       const capacityKwh =
-        batteries.length && batteries.every((b) => capacities[b.deviceModel])
-          ? batteries.reduce((sum, b) => sum + capacities[b.deviceModel]!, 0)
+        batteries.length && batteries.every((b) => capacities[b.deviceModel ?? ""])
+          ? batteries.reduce((sum, b) => sum + capacities[b.deviceModel ?? ""]!, 0)
           : null;
       const raw = snapshots.find(
         (s) => String(s?.device?.deviceSn) === String(inv.deviceSn),

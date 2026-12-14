@@ -1,3 +1,4 @@
+import { DEFAULT_TIME_ZONE } from "../lib/dates.js";
 import { generatorUsage, sourceNote, sourceSamples } from "./generator.js";
 import { predictPower } from "./prediction.js";
 import type { Chart, GeneratorContext, HistoryRecord, Sample, Telemetry } from "./types.js";
@@ -106,14 +107,11 @@ export function summarize(
   samples: Sample[],
   reportedKwh: unknown,
   now = new Date(),
-  { plantId, prior }: { plantId?: string | undefined; prior?: GeneratorContext | null } = {},
+  { plantId, prior, noUtilityDays = new Set(), timeZone = DEFAULT_TIME_ZONE }: AnalysisOptions = {},
 ) {
-  samples = sourceSamples(date, samples, plantId, prior, now);
-  const today = now.toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" }),
-    current = now
-      .toLocaleTimeString("en-GB", { timeZone: "Africa/Lagos", hour12: false })
-      .split(":")
-      .map(Number);
+  samples = sourceSamples(date, samples, plantId, prior, now, noUtilityDays, timeZone);
+  const today = now.toLocaleDateString("en-CA", { timeZone }),
+    current = now.toLocaleTimeString("en-GB", { timeZone, hour12: false }).split(":").map(Number);
   const limit = date === today ? current[0]! * 60 + current[1]! : 1440;
   const valid = samples.filter((s) => s.minute < limit),
     peak = valid
@@ -181,7 +179,7 @@ export function summarize(
     dischargeKwh,
     gridHours,
     ...generatorUsage(valid, limit),
-    sourceNote: sourceNote(date, plantId),
+    sourceNote: sourceNote(date, plantId, noUtilityDays),
     gridKnownHours,
     coverageHours,
     lowHours,
@@ -265,7 +263,7 @@ export function analyze(days: DailySummary[], now = new Date(), predictionDays =
 export function summarizeHistory(
   records: HistoryRecord[],
   now = new Date(),
-  { plantId }: { plantId?: string } = {},
+  { plantId, noUtilityDays, timeZone }: AnalysisOptions = {},
 ) {
   let prior: GeneratorContext | null = null,
     previousDate: string | null = null;
@@ -281,6 +279,8 @@ export function summarizeHistory(
       const day = summarize(record.date, record.samples ?? [], record.pvKwh, now, {
         plantId,
         prior,
+        ...(noUtilityDays ? { noUtilityDays } : {}),
+        ...(timeZone ? { timeZone } : {}),
       });
       const last = day.samples!.at(-1);
       prior = last
@@ -296,3 +296,10 @@ export function summarizeHistory(
 }
 
 export type DailySummary = ReturnType<typeof summarize>;
+
+export interface AnalysisOptions {
+  plantId?: string | undefined;
+  prior?: GeneratorContext | null;
+  noUtilityDays?: ReadonlySet<string>;
+  timeZone?: string;
+}
