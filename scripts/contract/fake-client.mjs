@@ -1,3 +1,7 @@
+// Freeze the pre-rewrite synthetic vendor curve: libm Math.sin() differs in its
+// last digits on macOS ARM versus Linux. Only inputs are frozen; expectations
+// remain the immutable original JavaScript wire results.
+import solarCurve from './solar-curve.json' with {type:'json'};
 // Deterministic stand-in for FelicityClient used to record and replay the MCP
 // contract. All identifiers are synthetic. Behaviour depends only on the fixed
 // clock installed by the caller.
@@ -68,7 +72,7 @@ export function fakeClient(variant = "ok") {
         pvOutputKwh: args.date === "2026-10-30" ? "" : 12.5,
         dataTime: times,
         storageMateDTOS: [
-          { field: "pvElectricity", data: series(288, (i) => (i >= 72 && i < 216 ? String(2000 * Math.sin(((i - 72) / 144) * Math.PI)) : "0")) },
+          { field: "pvElectricity", data: solarCurve },
           { field: "gridInput", data: series(288, (i) => (i % 48 < 20 ? "0" : "150")) },
           { field: "backupLoad", data: series(288, (i) => String(400 + (i % 10) * 20)) },
           { field: "batteryCharging", data: series(288, (i) => (i >= 90 && i < 180 ? "600" : "0")) },
