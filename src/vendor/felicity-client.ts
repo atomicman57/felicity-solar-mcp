@@ -221,8 +221,10 @@ export class FelicityClient implements SolarClient {
     endpoint: string,
     body: Record<string, unknown> = {},
     decode?: (row: unknown) => T,
+    requiredFields: readonly string[] = [],
   ): Promise<Page<T>> {
     const all: T[] = [];
+    let received = 0;
     for (let pageNum = 1; pageNum <= 100; pageNum++) {
       const d = await this.request<{ dataList?: unknown; total?: unknown }>(endpoint, {
         ...body,
@@ -231,8 +233,31 @@ export class FelicityClient implements SolarClient {
       });
       const rows = d?.dataList;
       if (!Array.isArray(rows)) throw new ProviderError("Unexpected Felicity pagination response.");
-      all.push(...rows.map((row: unknown) => (decode ? decode(row) : (row as T))));
-      if (rows.length < 100 || (Number(d.total) > 0 && all.length >= Number(d.total)))
+      received += rows.length;
+      let skipped = 0;
+      const missing = new Set<string>();
+      for (const row of rows as unknown[]) {
+        const absent = requiredFields.filter(
+          (field) =>
+            row == null ||
+            typeof row !== "object" ||
+            (row as Record<string, unknown>)[field] == null,
+        );
+        if (absent.length) {
+          skipped++;
+          absent.forEach((field) => missing.add(field));
+          continue;
+        }
+        all.push(decode ? decode(row) : (row as T));
+      }
+      if (skipped)
+        console.warn(
+          JSON.stringify({
+            skipped,
+            fields: [...missing].sort(),
+          }),
+        );
+      if (rows.length < 100 || (Number(d.total) > 0 && received >= Number(d.total)))
         return { items: all, complete: true };
     }
     return {
@@ -243,8 +268,11 @@ export class FelicityClient implements SolarClient {
   }
   plants() {
     return this.memo("plants", 60000, () =>
-      this.pages<Plant>("/plant/list_condition_plant", {}, (row) =>
-        parseVendor(plantSchema, row, "plant"),
+      this.pages<Plant>(
+        "/plant/list_condition_plant",
+        {},
+        (row) => parseVendor(plantSchema, row, "plant"),
+        ["id"],
       ),
     );
   }
@@ -258,6 +286,7 @@ export class FelicityClient implements SolarClient {
           scope: 0,
         },
         (row) => parseVendor(deviceSchema, row, "device"),
+        ["deviceSn", "deviceType"],
       ),
     );
   }
