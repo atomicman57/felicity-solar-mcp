@@ -1,23 +1,55 @@
-import { publicEncrypt, constants } from "node:crypto";
+import { constants, publicEncrypt } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import type {
+  Chart,
+  ChartQuery,
+  Device,
+  Page,
+  RequestOptions,
+  SessionCache,
+  Snapshot,
+  SolarClient,
+  VendorData,
+} from "../domain/types.js";
+import { AccessError, ProviderError } from "../lib/errors.js";
 
 // Remove authentication material from nested vendor objects before returning data.
-export function redact(value) {
+export function redact(value: unknown): VendorData {
   if (Array.isArray(value)) return value.map(redact);
   if (value && typeof value === "object")
     return Object.fromEntries(
       Object.entries(value)
-        .filter(
-          ([k]) =>
-            !/password|passwd|token|secret|authorization|cookie|api.?key/i.test(
-              k,
-            ),
-        )
+        .filter(([k]) => !/password|passwd|token|secret|authorization|cookie|api.?key/i.test(k))
         .map(([k, v]) => [k, redact(v)]),
     );
   return value;
 }
-export class FelicityClient {
+export interface ClientOptions {
+  user?: string | undefined;
+  pass?: string | undefined;
+  fetcher?: typeof fetch;
+  timeZone?: string;
+  publicKey?: string;
+  sessionCache?: SessionCache | null;
+  retryRateLimits?: boolean;
+}
+export class FelicityClient implements SolarClient {
+  publicKey: string | undefined;
+  sessionCache: SessionCache | null;
+  sessionChecked: boolean;
+  retryRateLimits: boolean;
+  abortSignal: AbortSignal | null;
+  user: string | undefined;
+  pass: string | undefined;
+  fetcher: typeof fetch;
+  timeZone: string;
+  token: string | null;
+  expiry: number;
+  queue: Promise<unknown>;
+  last: number;
+  inflight = new Map<string, Promise<VendorData>>();
+  cache = new Map<string, { at: number; value: VendorData }>();
+  authJob: Promise<void> | null = null;
   constructor({
     user = process.env.FELICITY_USER,
     pass = process.env.FELICITY_PASS,
@@ -26,7 +58,7 @@ export class FelicityClient {
     publicKey,
     sessionCache = null,
     retryRateLimits = true,
-  } = {}) {
+  }: ClientOptions = {}) {
     this.publicKey = publicKey;
     this.sessionCache = sessionCache;
     this.sessionChecked = false;
@@ -47,40 +79,44 @@ export class FelicityClient {
     return new Date().toLocaleString("sv-SE", { timeZone: this.timeZone });
   }
   async request(
-    endpoint,
-    body,
-    { method = "POST", login = false, retry = 0, allowRetry = true } = {},
-  ) {
+    endpoint: string,
+    body?: unknown,
+    { method = "POST", login = false, retry = 0, allowRetry = true }: RequestOptions = {},
+  ): Promise<VendorData> {
     const signal = this.abortSignal;
-    if (signal?.aborted) throw signal.reason || new DOMException("Collection deadline exceeded", "TimeoutError");
+    if (signal?.aborted)
+      throw signal.reason || new DOMException("Collection deadline exceeded", "TimeoutError");
     if (!login) await this.authenticate();
     const job = this.queue.then(async () => {
-      await new Promise((r) =>
-        setTimeout(r, Math.max(0, 700 - (Date.now() - this.last))),
-      );
-      if (signal?.aborted) throw signal.reason || new DOMException("Collection deadline exceeded", "TimeoutError");
+      await new Promise((r) => setTimeout(r, Math.max(0, 700 - (Date.now() - this.last))));
+      if (signal?.aborted)
+        throw signal.reason || new DOMException("Collection deadline exceeded", "TimeoutError");
       this.last = Date.now();
       const timeout = signal ? null : new AbortController();
-      const timer = timeout ? setTimeout(()=>timeout.abort(new DOMException("Provider request timed out", "TimeoutError")),30000) : null;
+      const timer = timeout
+        ? setTimeout(
+            () => timeout.abort(new DOMException("Provider request timed out", "TimeoutError")),
+            30000,
+          )
+        : null;
       try {
-      const response = await this.fetcher(
-        "https://shine-api.felicitysolar.com" + endpoint,
-        {
+        const response = await this.fetcher("https://shine-api.felicitysolar.com" + endpoint, {
           method,
           headers: {
             "Content-Type": "application/json",
             Node: "INT",
             source: "WEB",
             lang: "en_US",
-            ...(!login ? { Authorization: this.token } : {}),
+            ...(!login ? { Authorization: this.token! } : {}),
           },
           ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}),
-          signal: signal || timeout.signal,
-        },
-      );
-      if (!response.ok) throw new Error(`Felicity HTTP ${response.status}`);
-      return await response.json();
-      } finally { if(timer!==null)clearTimeout(timer); }
+          signal: signal || timeout!.signal,
+        });
+        if (!response.ok) throw new ProviderError(`Felicity HTTP ${response.status}`);
+        return (await response.json()) as { code: number; message?: string; data: VendorData };
+      } finally {
+        if (timer !== null) clearTimeout(timer);
+      }
     });
     this.queue = job.catch(() => {});
     const result = await job;
@@ -89,10 +125,15 @@ export class FelicityClient {
         this.token = null;
         this.expiry = 0;
         this.sessionChecked = true;
-        await this.sessionCache?.save(null).catch(()=>{});
+        await this.sessionCache?.save(null).catch(() => {});
         return this.request(endpoint, body, { method, retry: 1, allowRetry });
       }
-      if (allowRetry && this.retryRateLimits && retry < 3 && /frequen|too many/i.test(result.message || "")) {
+      if (
+        allowRetry &&
+        this.retryRateLimits &&
+        retry < 3 &&
+        /frequen|too many/i.test(result.message || "")
+      ) {
         await new Promise((r) => setTimeout(r, 3000 * 2 ** retry));
         return this.request(endpoint, body, {
           method,
@@ -101,7 +142,7 @@ export class FelicityClient {
         });
       }
       // Do not echo vendor messages, which sometimes contain request/auth material.
-      throw new Error(
+      throw new ProviderError(
         `Felicity rejected request (${result.code}); check account permissions or session.`,
       );
     }
@@ -113,18 +154,18 @@ export class FelicityClient {
     this.authJob = (async () => {
       if (!this.sessionChecked && this.sessionCache) {
         this.sessionChecked = true;
-        const saved = await this.sessionCache.load().catch(()=>null);
-        if (typeof saved?.token === "string" && saved.expiry > Date.now()+60000) {
-          this.token=saved.token;this.expiry=saved.expiry;return;
+        const saved = await this.sessionCache.load().catch(() => null);
+        if (typeof saved?.token === "string" && saved.expiry > Date.now() + 60000) {
+          this.token = saved.token;
+          this.expiry = saved.expiry;
+          return;
         }
       }
       if (!this.user || !this.pass)
-        throw new Error(
+        throw new ProviderError(
           "Configure FELICITY_USER and FELICITY_PASS using a secret manager.",
         );
-      const key =
-        this.publicKey ||
-        (await readFile(new URL("./public-key.pem", import.meta.url)));
+      const key = this.publicKey || (await readFile(new URL("../public-key.pem", import.meta.url)));
       const d = await this.request(
         "/userlogin",
         {
@@ -137,11 +178,10 @@ export class FelicityClient {
         },
         { login: true },
       );
-      if (typeof d?.token !== "string")
-        throw new Error("No session returned by Felicity.");
+      if (typeof d?.token !== "string") throw new ProviderError("No session returned by Felicity.");
       this.token = d.token;
       this.expiry = Date.now() + 5 * 3600000;
-      await this.sessionCache?.save({token:this.token,expiry:this.expiry}).catch(()=>{});
+      await this.sessionCache?.save({ token: this.token!, expiry: this.expiry }).catch(() => {});
     })();
     try {
       await this.authJob;
@@ -149,10 +189,10 @@ export class FelicityClient {
       this.authJob = null;
     }
   }
-  async memo(key, ttl, fn) {
+  async memo<T>(key: string, ttl: number, fn: () => Promise<T>): Promise<T> {
     const old = this.cache.get(key);
     if (old && Date.now() - old.at < ttl) return old.value;
-    if (this.inflight.has(key)) return this.inflight.get(key);
+    if (this.inflight.has(key)) return this.inflight.get(key)!;
     const p = fn();
     this.inflight.set(key, p);
     try {
@@ -163,8 +203,11 @@ export class FelicityClient {
       this.inflight.delete(key);
     }
   }
-  async pages(endpoint, body = {}) {
-    const all = [];
+  async pages<T = VendorData>(
+    endpoint: string,
+    body: Record<string, unknown> = {},
+  ): Promise<Page<T>> {
+    const all: T[] = [];
     for (let pageNum = 1; pageNum <= 100; pageNum++) {
       const d = await this.request(endpoint, {
         ...body,
@@ -172,13 +215,9 @@ export class FelicityClient {
         pageSize: 100,
       });
       const rows = d?.dataList;
-      if (!Array.isArray(rows))
-        throw new Error("Unexpected Felicity pagination response.");
+      if (!Array.isArray(rows)) throw new ProviderError("Unexpected Felicity pagination response.");
       all.push(...rows);
-      if (
-        rows.length < 100 ||
-        (Number(d.total) > 0 && all.length >= Number(d.total))
-      )
+      if (rows.length < 100 || (Number(d.total) > 0 && all.length >= Number(d.total)))
         return { items: all, complete: true };
     }
     return {
@@ -188,22 +227,20 @@ export class FelicityClient {
     };
   }
   plants() {
-    return this.memo("plants", 60000, () =>
-      this.pages("/plant/list_condition_plant"),
-    );
+    return this.memo("plants", 60000, () => this.pages("/plant/list_condition_plant"));
   }
-  devices(plantId) {
+  devices(plantId?: string) {
     return this.memo("devices:" + plantId, 60000, () =>
-      this.pages("/device/list_device_all_type", {
+      this.pages<Device>("/device/list_device_all_type", {
         ...(plantId ? { plantId } : {}),
         deviceType: "",
         scope: 0,
       }),
     );
   }
-  async plant(id) {
+  async plant(id: string) {
     if (!(await this.plants()).items.some((p) => String(p.id) === id))
-      throw new Error("Plant is not accessible to this account.");
+      throw new AccessError("Plant is not accessible to this account.");
     return this.memo("plant:" + id, 60000, () =>
       this.request("/plant/plantDetails", {
         plantId: id,
@@ -211,12 +248,12 @@ export class FelicityClient {
       }),
     );
   }
-  async device(sn) {
+  async device(sn: string | undefined) {
     const d = (await this.devices()).items.find((x) => x.deviceSn === sn);
-    if (!d) throw new Error("Device is not accessible to this account.");
+    if (!d) throw new AccessError("Device is not accessible to this account.");
     return d;
   }
-  async snapshot(sn) {
+  async snapshot(sn: string): Promise<Snapshot> {
     const d = await this.device(sn);
     return this.memo("snapshot:" + sn, 15000, async () => ({
       device: d,
@@ -235,9 +272,10 @@ export class FelicityClient {
     period = "hour",
     kind = "power",
     fields = [],
-  }) {
+  }: ChartQuery): Promise<Chart> {
     if (plantId) {
-      if (!(await this.plants()).items.some(p=>String(p.id)===String(plantId))) throw new Error("Plant is not accessible to this account.");
+      if (!(await this.plants()).items.some((p) => String(p.id) === String(plantId)))
+        throw new AccessError("Plant is not accessible to this account.");
     } else await this.device(deviceSn);
     const body = {
       ...(plantId ? { plantId } : { deviceSn }),

@@ -1,26 +1,33 @@
 {
   "name": "felicity-solar-data-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MCP for Felicity Solar data and owner-approved inverter controls",
   "license": "MIT",
   "type": "module",
   "bin": {
-    "felicity-solar-data-mcp": "src/server.mjs"
+    "felicity-solar-data-mcp": "dist/node/server.js"
   },
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "start": "node src/server.mjs",
-    "test": "node --test tests/*.test.mjs",
+    "start": "node dist/node/server.js",
+    "test": "vitest run",
     "cloud:build": "wrangler deploy --dry-run --outdir local/cloud-build",
-    "pretest": "npm run cloud:build",
-    "cloud:deploy": "python3 scripts/deploy-cloud.py"
+    "cloud:deploy": "python3 scripts/deploy-cloud.py",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "build": "npm run build:node && npm run cloud:build",
+    "build:node": "tsc -p tsconfig.build.json && cp src/public-key.pem dist/services/public-key.pem && cp src/generator.mjs dist/generator.mjs",
+    "prepack": "npm run build:node"
   },
   "files": [
-    "src",
+    "dist",
+    "src/server.mjs",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.2.3",
@@ -45,7 +52,20 @@
     "analytics"
   ],
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261211.1",
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^22.20.8",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.2.0",
     "miniflare": "^5.20261006.1-alpha",
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.16",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^4.1.12",
     "wrangler": "^4.149.0"
+  },
+  "overrides": {
+    "undici": "^7.30.1"
   }
 }
