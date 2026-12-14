@@ -1,13 +1,10 @@
 import { z } from "zod";
-import { parseVendor } from "./validation.js";
+import { optionalVendor, parseVendor } from "./validation.js";
 import { ValidationError } from "../lib/errors.js";
 import type { SolarClient, SettingsSnapshot } from "../domain/types.js";
-const optionalNumber = z.preprocess(
-  (v) => (v === null ? undefined : v),
-  z.number().finite().optional(),
-);
-const optionalString = z.preprocess((v) => (v === null ? undefined : v), z.string().optional());
-const metadataSchema = z
+const optionalNumber = optionalVendor(z.number().finite());
+const optionalString = optionalVendor(z.string());
+export const metadataSchema = z
   .object({
     fieldName: z.string(),
     deviceParamName: optionalString,
@@ -17,36 +14,38 @@ const metadataSchema = z
     baseNumber: optionalNumber,
     magnification: optionalNumber,
     precisions: optionalNumber,
-    valueOffset: z.unknown().optional(),
-    associatedShowControl: z
-      .record(
+    valueOffset: optionalVendor(z.unknown()),
+    associatedShowControl: optionalVendor(
+      z.record(
         z.string(),
         z.object({
-          value: z.array(z.unknown()).optional(),
-          nEdit: z.object({ value: z.array(z.unknown()).optional() }).optional(),
+          value: optionalVendor(z.array(z.unknown())),
+          nEdit: optionalVendor(z.object({ value: optionalVendor(z.array(z.unknown())) })),
         }),
-      )
-      .optional(),
-    showAlgorithm: z.array(z.unknown()).optional(),
-    nEditAlgorithm: z.array(z.unknown()).optional(),
-    enumList: z.array(z.object({ value: z.unknown().optional(), key: z.string() })).optional(),
+      ),
+    ),
+    showAlgorithm: optionalVendor(z.array(z.unknown())),
+    nEditAlgorithm: optionalVendor(z.array(z.unknown())),
+    enumList: optionalVendor(
+      z.array(z.object({ value: optionalVendor(z.unknown()), key: z.string() })),
+    ),
     editEnable: optionalNumber,
     showEnable: optionalNumber,
-    deviceBaseParamName: z.unknown().optional(),
-    rangeControl: z.unknown().optional(),
-    nonEditableCondition: z.unknown().optional(),
-    dependenceParam: z.unknown().optional(),
-    dependentAssociationParameters: z.unknown().optional(),
-    groupShowControl: z.unknown().optional(),
-    step: z.unknown().optional(),
-    min: z.unknown().optional(),
-    max: z.unknown().optional(),
+    deviceBaseParamName: optionalVendor(z.unknown()),
+    rangeControl: optionalVendor(z.unknown()),
+    nonEditableCondition: optionalVendor(z.unknown()),
+    dependenceParam: optionalVendor(z.unknown()),
+    dependentAssociationParameters: optionalVendor(z.unknown()),
+    groupShowControl: optionalVendor(z.unknown()),
+    step: optionalVendor(z.unknown()),
+    min: optionalVendor(z.unknown()),
+    max: optionalVendor(z.unknown()),
     showNameEn: optionalString,
     showName: optionalString,
     helpInfo: optionalString,
     unit: optionalString,
-    groupId: z.unknown().optional(),
-    useType: z.unknown().optional(),
+    groupId: optionalVendor(z.unknown()),
+    useType: optionalVendor(z.unknown()),
   })
   .passthrough();
 type MetadataRow = z.infer<typeof metadataSchema>;
@@ -59,25 +58,25 @@ interface PermissionSection {
   realName?: string | undefined;
   name?: string | undefined;
 }
-const permissionSchema: z.ZodType<PermissionSection> = z.lazy(() =>
+export const permissionSchema: z.ZodType<PermissionSection> = z.lazy(() =>
   z
     .object({
-      params: z.array(z.object({ name: z.string() })).optional(),
-      buttons: z.array(z.object({ name: z.string() })).optional(),
-      groups: z.array(permissionSchema).optional(),
-      useType: z.unknown().optional(),
-      pwdCheckParam: z.unknown().optional(),
-      realName: z.string().optional(),
-      name: z.string().optional(),
+      params: optionalVendor(z.array(z.object({ name: z.string() }))),
+      buttons: optionalVendor(z.array(z.object({ name: z.string() }))),
+      groups: optionalVendor(z.array(permissionSchema)),
+      useType: optionalVendor(z.unknown()),
+      pwdCheckParam: optionalVendor(z.unknown()),
+      realName: optionalVendor(z.string()),
+      name: optionalVendor(z.string()),
     })
     .passthrough(),
 );
-const configSchema = z.object({
+export const configSchema = z.object({
   mapping: z.record(z.string(), z.string()),
   compressMetadataList: z.array(z.record(z.string(), z.unknown())),
 });
-const valuesSchema = z
-  .object({ dateTime: z.string().optional(), timezone: z.string().optional() })
+export const valuesSchema = z
+  .object({ dateTime: optionalVendor(z.string()), timezone: optionalVendor(z.string()) })
   .catchall(z.unknown());
 // Stable aliases retained for existing MCP clients; other keys use vendor field names.
 export const SETTINGS = Object.freeze({
