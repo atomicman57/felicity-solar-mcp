@@ -1,11 +1,31 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { afterEach, test, vi } from "vitest";
 import { gridEnergy, powerRecord } from "../cloud/public/power.js";
 import { summarize, summarizeHistory } from "../src/domain/analytics.js";
-import { generatorUsage, sourceSamples } from "../src/domain/generator.js";
+import { generatorUsage, sourceNote, sourceSamples } from "../src/domain/generator.js";
 import type { Sample } from "../src/domain/types.js";
-import { noUtilityDays } from "../src/generator.mjs";
-const correctedPlant = [...noUtilityDays][0]!.split(":")[0]!;
+import { getNoUtilityDays } from "../src/generator.mjs";
+const correctedPlant = "plant-demo-1";
+afterEach(() => vi.unstubAllEnvs());
+test("no-utility-day exceptions default to empty and parse comma-separated entries", () => {
+  vi.stubEnv("FELICITY_NO_UTILITY_DAYS", undefined);
+  assert.equal(getNoUtilityDays().size, 0);
+  assert.deepEqual(
+    [
+      ...getNoUtilityDays(
+        " plant-demo-1:2026-10-20, ,plant-demo-2:2026-10-21,plant-demo-1:2026-10-20 ",
+      ),
+    ],
+    ["plant-demo-1:2026-10-20", "plant-demo-2:2026-10-21"],
+  );
+});
+test("unconfigured plant days retain grid observations and have no correction note", () => {
+  vi.stubEnv("FELICITY_NO_UTILITY_DAYS", "");
+  const rows = sourceSamples("2026-10-20", [sample(0, 1000, true)], correctedPlant);
+  assert.equal(rows[0]!.gridOn, true);
+  assert.equal(rows[0]!.rawGrid, undefined);
+  assert.equal(sourceNote("2026-10-20", correctedPlant), null);
+});
 const sample = (minute: number, load = 0, gridOn = false, soc: number | null = 5) => ({
   date: "2026-10-20",
   time: "00:00",
@@ -118,6 +138,10 @@ test("reprocessing gap estimates never treats synthetic samples as measurement e
   assert.equal(rebuilt.find((s) => s.minute === 5)!.soc, null);
 });
 test("owner correction remains scoped and preserves raw AC input observations", () => {
+  vi.stubEnv("FELICITY_NO_UTILITY_DAYS", "plant-demo-1:2026-10-20");
+  assert.notEqual(sourceNote("2026-10-20", correctedPlant), null);
+  assert.equal(sourceNote("2026-10-19", correctedPlant), null);
+  assert.equal(sourceNote("2026-10-20", "other"), null);
   const input = withSolar([{ ...sample(1295, 1154, true, 27), grid: 1292 }]);
   const corrected = summarize("2026-10-20", input, null, new Date("2026-10-22T12:00:00Z"), {
     plantId: correctedPlant!,

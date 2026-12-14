@@ -5,6 +5,7 @@ export interface Env {
   ASSETS: Fetcher;
   FELICITY_USER?: string;
   FELICITY_PASS?: string;
+  FELICITY_NO_UTILITY_DAYS?: string;
   SESSION_ENCRYPTION_KEY?: string;
   PUBLIC_ORIGIN?: string;
 }

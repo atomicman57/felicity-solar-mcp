@@ -1,3 +1,5 @@
-// Pre-existing source correction data; kept here to avoid copying an owner identifier.
-const noUtilityDays = new Set(['0000000000000000000:2026-10-20']);
-export { noUtilityDays };
+import { env } from "node:process";
+
+export function getNoUtilityDays(value = env.FELICITY_NO_UTILITY_DAYS ?? "") {
+  return new Set(value.split(",").map((entry) => entry.trim()).filter(Boolean));
+}

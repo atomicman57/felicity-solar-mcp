@@ -1,6 +1,6 @@
 import type { GeneratorContext, Sample } from "./types.js";
-// Owner-confirmed source correction. Raw observations are retained.
-import { noUtilityDays } from "../generator.mjs";
+// Configured source corrections retain raw observations.
+import { getNoUtilityDays } from "../generator.mjs";
 export const generatorRuleVersion = "load500-soc10-solar-bracketed-gaps-v2";
 const number = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
@@ -23,7 +23,7 @@ export function sourceSamples(
   prior: GeneratorContext | null = null,
   now = new Date(),
 ) {
-  const corrected = noUtilityDays.has(`${plantId}:${date}`),
+  const corrected = getNoUtilityDays().has(`${plantId}:${date}`),
     solarStatus = daytimeSolarEvidence(date, samples, now);
   const rows = samples
     .filter(
@@ -157,7 +157,7 @@ export function generatorUsage(samples: Sample[], limit = 1440) {
   };
 }
 export function sourceNote(date: string, plantId?: string) {
-  return noUtilityDays.has(`${plantId}:${date}`)
+  return getNoUtilityDays().has(`${plantId}:${date}`)
     ? "Owner confirmed no grid power all day. Brief generator AC input excluded from grid totals. Generator use was reported at night; estimates require battery ≤10%, grid off and load below 500 W. Gaps count only when brief, supported on both sides by generator readings, and daytime PV/charging activity is present."
     : null;
 }
