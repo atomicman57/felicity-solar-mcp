@@ -30,7 +30,7 @@ describe("deploy preflight (no real Wrangler calls)", () => {
 test("deployment wrapper enforces the explicit flag and gates subprocesses offline", async () => {
   const { execFileSync } = await import("node:child_process");
   expect(() =>
-    execFileSync("python3", ["tests/helpers/deploy_cloud_test.py"], {
+    execFileSync("python3", ["tests/scripts/test_deploy_cloud.py"], {
       stdio: "pipe",
       env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
     }),

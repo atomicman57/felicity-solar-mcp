@@ -1,5 +1,5 @@
 `worker-replay.json` is the reference for the JavaScript Worker at base commit
-`0b289840365365df9d8cb5afdd6becf06d92b669`. Verify that provenance from the
+`171cd7147b148f254bb5dcf893a21faf29b501b6`. Verify that provenance from the
 repository root after `npm ci`:
 
 ```sh

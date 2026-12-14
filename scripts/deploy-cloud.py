@@ -26,7 +26,7 @@ def load_credentials():
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--no-exceptions", action="store_true",
                         help="explicitly bypass the exception-secret check for this deployment")
     args = parser.parse_args(argv)
