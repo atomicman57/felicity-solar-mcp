@@ -1,35 +1,57 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { FelicityClient, redact } from "./client.mjs";
-import { normalize, summarize, analyze } from "./analytics.mjs";
+import { analyze, normalize, summarize } from "../domain/analytics.js";
+import type { SolarClient } from "../domain/types.js";
+import { errorMessage } from "../lib/errors.js";
+import { FelicityClient } from "../services/client.js";
+import { registerTool } from "./register.js";
+export interface ToolOverrides {
+  get_grid_patterns?: (args: {
+    plantId: string;
+    startDate: string;
+    endDate: string;
+    includeSamples: boolean;
+  }) => unknown;
+  get_daily_analysis?: (args: {
+    plantId: string;
+    date?: string;
+    includeSamples: boolean;
+  }) => unknown;
+  [name: string]: ((args: never) => unknown) | undefined;
+}
 const client = new FelicityClient();
 const id = z.string().min(1).max(100),
   date = z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .refine(
-      (s) =>
-        !Number.isNaN(Date.parse(s)) &&
-        new Date(s).toISOString().slice(0, 10) === s,
+      (s) => !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s,
       "Valid calendar date required",
     );
 const page = z.number().int().min(1).max(10000).default(1),
   size = z.number().int().min(1).max(100).default(100);
 const scope = { plantId: id.optional(), deviceSn: id.optional() };
-const dateDefault = (c) => c.stamp().slice(0, 10);
-async function select(c, a) {
+const dateDefault = (c: SolarClient) => c.stamp().slice(0, 10);
+async function select(
+  c: SolarClient,
+  a: { plantId?: string | undefined; deviceSn?: string | undefined },
+) {
   if (Boolean(a.plantId) === Boolean(a.deviceSn))
     throw new Error("Provide exactly one of plantId or deviceSn.");
   if (a.plantId) await c.plant(a.plantId);
   else await c.device(a.deviceSn);
 }
-function alarmFilters(a) {
+function alarmFilters(a: {
+  startDate?: string | undefined;
+  endDate?: string | undefined;
+  pageNum: number;
+  pageSize: number;
+}) {
   const leftDate = a.startDate
       ? Date.parse(a.startDate + "T00:00:00Z")
       : Date.now() - 30 * 86400000,
     rightDate = a.endDate ? Date.parse(a.endDate + "T23:59:59Z") : Date.now();
-  if (leftDate > rightDate)
-    throw new Error("Start date must precede end date.");
+  if (leftDate > rightDate) throw new Error("Start date must precede end date.");
   return {
     pageNum: a.pageNum,
     pageSize: a.pageSize,
@@ -42,32 +64,16 @@ function alarmFilters(a) {
     rightDate,
   };
 }
-export function createServer(c = client, overrides = {}) {
-  const s = new McpServer({ name: "felicity-solar-data", version: "0.1.0" });
-  const tool = (name, description, inputSchema, fn) =>
-    s.registerTool(
-      name,
-      {
-        description,
-        inputSchema,
-        annotations: {
-          readOnlyHint: true,
-          destructiveHint: false,
-          idempotentHint: true,
-          openWorldHint: true,
-        },
-      },
-      async (a) => {
-        try {
-          const data = redact(await (overrides[name] || fn)(a));
-          return { content: [{ type: "text", text: JSON.stringify(data) }] };
-        } catch (e) {
-          return {
-            isError: true,
-            content: [{ type: "text", text: e.message }],
-          };
-        }
-      },
+export function createServer(c: SolarClient = client, overrides: ToolOverrides = {}) {
+  const s = new McpServer({ name: "felicity-solar-data", version: "0.2.0" });
+  const tool = <S extends z.ZodRawShape>(
+    name: string,
+    description: string,
+    inputSchema: S,
+    fn: (args: z.infer<z.ZodObject<S>>) => unknown,
+  ) =>
+    registerTool(s, name, description, inputSchema, (args) =>
+      (overrides[name] || fn)(args as never),
     );
   tool(
     "list_plants",
@@ -108,7 +114,7 @@ export function createServer(c = client, overrides = {}) {
         try {
           snapshots.push(await c.snapshot(x.deviceSn));
         } catch (e) {
-          snapshots.push({ deviceSn: x.deviceSn, error: e.message });
+          snapshots.push({ deviceSn: x.deviceSn, error: errorMessage(e) });
         }
       }
       return {
@@ -225,9 +231,7 @@ export function createServer(c = client, overrides = {}) {
     { plantId: id },
     async (a) => {
       const details = await c.plant(a.plantId),
-        devices = (await c.devices(a.plantId)).items.filter(
-          (d) => d.deviceType === "OG",
-        );
+        devices = (await c.devices(a.plantId)).items.filter((d) => d.deviceType === "OG");
       const readings = [];
       const offset = /^UTC([+-]\d{2}:\d{2})$/.exec(
         details.timeZone || details.timeZoneStr || "",
@@ -235,26 +239,18 @@ export function createServer(c = client, overrides = {}) {
       for (const d of devices) {
         try {
           const { snapshot: x } = await c.snapshot(d.deviceSn);
-          const tz =
-            offset || /^UTC([+-]\d{2}:\d{2})$/.exec(x.timeZone || "")?.[1];
-          const at =
-            x.dataTimeStr && tz
-              ? new Date(x.dataTimeStr.replace(" ", "T") + tz)
-              : null;
-          const ageSeconds =
-            at && !Number.isNaN(+at) ? (Date.now() - at) / 1000 : null;
+          const tz = offset || /^UTC([+-]\d{2}:\d{2})$/.exec(x.timeZone || "")?.[1];
+          const at = x.dataTimeStr && tz ? new Date(x.dataTimeStr.replace(" ", "T") + tz) : null;
+          const ageSeconds = at && !Number.isNaN(+at) ? (Date.now() - +at) / 1000 : null;
           const voltage =
-            x.acRInVolt === null ||
-            x.acRInVolt === undefined ||
-            x.acRInVolt === ""
+            x.acRInVolt === null || x.acRInVolt === undefined || x.acRInVolt === ""
               ? null
               : Number(x.acRInVolt);
-          const fresh =
-            ageSeconds !== null && ageSeconds >= -60 && ageSeconds < 900;
+          const fresh = ageSeconds !== null && ageSeconds >= -60 && ageSeconds < 900;
           readings.push({
             deviceSn: d.deviceSn,
             voltage: Number.isFinite(voltage) ? voltage : null,
-            gridOn: fresh && Number.isFinite(voltage) ? voltage >= 90 : null,
+            gridOn: fresh && Number.isFinite(voltage) ? voltage! >= 90 : null,
             observedLocal: x.dataTimeStr,
             timezone: tz || null,
             ageSeconds,
@@ -264,7 +260,7 @@ export function createServer(c = client, overrides = {}) {
           readings.push({
             deviceSn: d.deviceSn,
             gridOn: null,
-            error: e.message,
+            error: errorMessage(e),
           });
         }
       }
@@ -292,7 +288,7 @@ export function createServer(c = client, overrides = {}) {
     },
     async (a) => {
       const day = await dayAnalysis(c, a.plantId, a.date || dateDefault(c));
-      if (!a.includeSamples) delete day.samples;
+      if (!a.includeSamples) delete (day as { samples?: unknown }).samples;
       return day;
     },
   );
@@ -306,23 +302,19 @@ export function createServer(c = client, overrides = {}) {
       includeSamples: z.boolean().default(false),
     },
     async (a) => {
-      const n =
-        Math.round(
-          (Date.parse(a.endDate) - Date.parse(a.startDate)) / 86400000,
-        ) + 1;
+      const n = Math.round((Date.parse(a.endDate) - Date.parse(a.startDate)) / 86400000) + 1;
       if (n < 1 || n > 31)
         throw new Error(
           "Request an ordered range of 1–31 days; use adjacent ranges for longer history.",
         );
       const days = [];
       for (let i = 0; i < n; i++) {
-        const d = new Date(Date.parse(a.startDate) + i * 86400000)
-          .toISOString()
-          .slice(0, 10);
+        const d = new Date(Date.parse(a.startDate) + i * 86400000).toISOString().slice(0, 10);
         days.push(await dayAnalysis(c, a.plantId, d));
       }
       const result = analyze(days);
-      if (!a.includeSamples) for (const d of result.days) delete d.samples;
+      if (!a.includeSamples)
+        for (const d of result.days) delete (d as { samples?: unknown }).samples;
       return {
         ...result,
         assumptions: {
@@ -338,7 +330,7 @@ export function createServer(c = client, overrides = {}) {
   );
   return s;
 }
-async function dayAnalysis(c, plantId, date) {
+async function dayAnalysis(c: SolarClient, plantId: string, date: string) {
   if (c.timeZone !== "Africa/Lagos")
     throw new Error(
       "Analysis currently supports Africa/Lagos. Use raw charts for other timezones.",
@@ -346,9 +338,7 @@ async function dayAnalysis(c, plantId, date) {
   const power = await c.chart({ plantId, date }),
     soc = await c.chart({ plantId, date, kind: "soc" }),
     volts = [];
-  for (const d of (await c.devices(plantId)).items.filter(
-    (d) => d.deviceType === "OG",
-  ))
+  for (const d of (await c.devices(plantId)).items.filter((d) => d.deviceType === "OG"))
     volts.push(
       await c.chart({
         deviceSn: d.deviceSn,

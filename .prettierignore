@@ -1,0 +1,12 @@
+node_modules/
+dist/
+local/
+.wrangler/
+cloud/public/
+package-lock.json
+tests/fixtures/
+scripts/contract/*.mjs
+*.md
+wrangler*.jsonc
+migrations/
+src/generator.mjs

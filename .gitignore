@@ -7,3 +7,6 @@ local/
 .wrangler/
 .dev.vars*
 wrangler.local.jsonc
+
+dist/
+coverage/

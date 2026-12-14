@@ -1,0 +1,39 @@
+import type { ControlPort, VendorData } from "../domain/types.js";
+// The local dashboard owns vendor authentication and hardware approval.
+// MCP can prepare and inspect changes, but cannot apply them.
+export function localControls({
+  baseUrl = "http://127.0.0.1:4317",
+  fetcher = fetch,
+}: { baseUrl?: string; fetcher?: typeof fetch } = {}): ControlPort {
+  const base = new URL(baseUrl);
+  if (
+    !["127.0.0.1", "localhost"].includes(base.hostname) ||
+    base.protocol !== "http:" ||
+    base.username ||
+    base.password
+  )
+    throw new Error("Local dashboard must use an HTTP loopback URL");
+  const request = async (path: string, body?: unknown): Promise<VendorData> => {
+    let r;
+    try {
+      r = await fetcher(new URL(path, base), {
+        method: body ? "POST" : "GET",
+        headers: body ? { "Content-Type": "application/json" } : {},
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        signal: AbortSignal.timeout(90000),
+        redirect: "error",
+      });
+    } catch {
+      throw new Error("Local Felicity dashboard is unavailable. Start Felicity Solar, then retry.");
+    }
+    const data = (await r.json()) as { error?: string };
+    if (!r.ok) throw new Error(data.error || "Dashboard request failed");
+    return data;
+  };
+  return {
+    read: (deviceSn) => request("/api/inverter-settings?deviceSn=" + encodeURIComponent(deviceSn)),
+    prepare: (args) => request("/api/inverter-changes", { ...args, action: "prepare" }),
+    status: (changeId) =>
+      request("/api/inverter-changes?id=" + encodeURIComponent(changeId) + "&status=1"),
+  };
+}
