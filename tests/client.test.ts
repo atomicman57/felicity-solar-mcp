@@ -1,9 +1,11 @@
-import test from "node:test";
-import assert from "node:assert/strict";
-import { FelicityClient, redact } from "../src/client.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createServer } from "../src/server.mjs";
+import assert from "node:assert/strict";
+import { test } from "vitest";
+import type { SolarClient, VendorData } from "../src/domain/types.js";
+import { FelicityClient, redact } from "../src/services/client.js";
+import { createServer } from "../src/tools/control-tools.js";
+import { fake } from "./helpers/fakes.js";
 test("Authentication fields never leave nested telemetry objects", () => {
   assert.deepEqual(
     redact({
@@ -20,9 +22,12 @@ test("Pagination fetches a full second page and caches no truncated fleet", asyn
   c.request = async (_, b) => {
     calls++;
     return {
-      dataList: Array.from({ length: b.pageNum === 1 ? 100 : 2 }, (_, i) => ({
-        id: (b.pageNum - 1) * 100 + i,
-      })),
+      dataList: Array.from(
+        { length: (b as { pageNum: number }).pageNum === 1 ? 100 : 2 },
+        (_, i) => ({
+          id: ((b as { pageNum: number }).pageNum - 1) * 100 + i,
+        }),
+      ),
       total: 102,
     };
   };
@@ -36,23 +41,23 @@ test("Concurrent authentication makes a single login and does not expose vendor 
   const c = new FelicityClient({
     user: "test",
     pass: "test",
-    fetcher: async () => {
+    fetcher: fake<typeof fetch>(async () => {
       calls++;
       return {
         ok: true,
         json: async () => ({ code: 200, data: { token: "test-token" } }),
       };
-    },
+    }),
   });
   await Promise.all([c.authenticate(), c.authenticate()]);
   assert.equal(calls, 1);
-  c.fetcher = async () => ({
+  c.fetcher = fake<typeof fetch>(async () => ({
     ok: true,
     json: async () => ({ code: 500, message: "password=secret" }),
-  });
+  }));
   await assert.rejects(
     c.request("/plant/plantDetails"),
-    (e) => !e.message.includes("secret"),
+    (e: unknown) => e instanceof Error && !e.message.includes("secret"),
   );
 });
 test("Actual MCP handshake exposes only read tools and propagates failures", async () => {
@@ -65,7 +70,7 @@ test("Actual MCP handshake exposes only read tools and propagates failures", asy
       throw new Error("Plant is not accessible to this account.");
     },
   };
-  const s = createServer(fake),
+  const s = createServer(fake as unknown as SolarClient),
     c = new Client({ name: "test", version: "1" });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await s.connect(b);
@@ -73,13 +78,13 @@ test("Actual MCP handshake exposes only read tools and propagates failures", asy
   try {
     const tools = await c.listTools();
     assert.equal(tools.tools.length, 16);
-    assert.ok(tools.tools.every((x) => x.annotations.readOnlyHint));
-    const r = await c.callTool({ name: "list_plants", arguments: {} });
-    assert.ok(!r.content[0].text.includes("password"));
-    const fail = await c.callTool({
+    assert.ok(tools.tools.every((x) => x.annotations?.readOnlyHint));
+    const r = (await c.callTool({ name: "list_plants", arguments: {} })) as VendorData;
+    assert.ok(!r.content[0]!.text.includes("password"));
+    const fail = (await c.callTool({
       name: "get_plant",
       arguments: { plantId: "no" },
-    });
+    })) as VendorData;
     assert.equal(fail.isError, true);
   } finally {
     await c.close();
