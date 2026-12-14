@@ -22,12 +22,19 @@ Supports inverters, batteries and every device type returned by your account. Ra
 | `get_alarm_summary`    | Grouped plant alarms with date filters                                              |
 | `get_daily_analysis`   | Grid hours, PV energy/peak, peak duration, battery minimum and energy totals        |
 | `get_grid_patterns`    | Daily/week totals, weekday/hour probability map, best PV day and likely next window |
+| `get_inverter_settings` | Model-specific settings, units, limits and reasons for locked fields |
+| `get_battery_charging` | Measured DC current, BMS limits and configured inverter limits |
+| `prepare_inverter_change` | Prepare one change; cloud write scope or local dashboard required |
+| `get_inverter_change_status` | Inspect submission, acknowledgment and fresh read-back |
+| `set_charging_current` | Cloud write scope only: one explicitly requested charging limit |
+| `confirm_inverter_change` | Cloud write scope only: apply an exact prepared plan after owner confirmation |
+
 
 ## Inverter controls (cloud)
 
 Read-only connections expose telemetry and `get_inverter_settings`. A cloud OAuth connection explicitly granted `solar:write` additionally exposes `set_charging_current`, `prepare_inverter_change`, `confirm_inverter_change` and `get_inverter_change_status`.
 
-Supported settings are `max_charging_current`, `max_grid_charging_current`, `charging_priority` and `output_priority`. Current limits and priority choices are read from each inverter's vendor metadata and account permissions. Grid charging cannot exceed total charging; complex or unknown formats fail closed. Current limits apply to each inverter, so shared battery banks require considering combined current and the battery/BMS rating.
+Stable aliases include `max_charging_current`, `max_grid_charging_current`, `charging_priority` and `output_priority`; other keys come from model-specific vendor metadata. Current limits and priority choices are read from each inverter's vendor metadata and account permissions. Grid charging cannot exceed total charging; complex or unknown formats fail closed. Current limits apply to each inverter, so shared battery banks require considering combined current and the battery/BMS rating.
 
 1. Reconnect a cloud MCP client requesting `solar:read solar:write offline_access` and approve the write permission. Existing tokens remain read-only; refreshing a token does not add permission. Widgets stay read-only.
 2. Ask the client to read the inverter settings, then prepare one exact change, for example grid charging current to 40 A on a specified inverter.
@@ -42,13 +49,14 @@ Requires Node.js 22 or newer.
 
 ```sh
 npm ci --ignore-scripts
-node --test tests/client.test.mjs
-node src/server.mjs
+npm run build:node
+npm test
+npm start
 ```
 
 Provide `FELICITY_USER` and `FELICITY_PASS` through your secret manager's process launcher. The server reads these at startup; it never writes them to disk. Do not put credentials in source, committed `.env` files, MCP configuration, URLs or logs. `FELICITY_TIMEZONE` defaults to `Africa/Lagos` and controls API wall-clock queries.
 
-For Claude, Cursor, Codex or another stdio client, configure a secret-manager launcher that injects the two variables and executes `node /absolute/path/to/src/server.mjs`:
+For Claude, Cursor, Codex or another stdio client, configure a secret-manager launcher that injects the two variables and executes `node /absolute/path/to/dist/node/server.js`:
 
 ```json
 {
@@ -80,7 +88,7 @@ The included [Cloudflare deployment](docs/cloud.md) runs the dashboard, collecti
 ChatGPT cannot directly launch a local stdio command. A local server can alternatively connect through OpenAI Secure MCP Tunnel, but that route still requires the host computer to run. A loopback-only Streamable HTTP transport is included:
 
 ```sh
-node src/server.mjs --http
+npm start -- --http
 ```
 
 It listens at `http://127.0.0.1:4318/mcp` (`FELICITY_MCP_PORT` overrides the port). It rejects browser-origin requests and unexpected Host headers. It deliberately cannot bind to a public interface. A tunnel or deployment must provide authenticated access; do not expose the private endpoint with an unauthenticated public tunnel. The local endpoint itself relies on the local OS trust boundary and has no bearer authentication.
@@ -112,15 +120,62 @@ Some fields may be missing, unsupported or restricted by your model/account. Nul
 
 Requests are paced, authentication is renewed in memory, responses are recursively filtered for credential fields, and tests use synthetic data only. No analytics, tracking, external logging or account telemetry is bundled.
 
-## Development
+## Architecture
 
-```sh
-npx wrangler deploy --dry-run --outdir local/cloud-build
-npm test
-npm audit
+```mermaid
+flowchart TD
+  MCP[MCP clients] --> OAuth[OAuth provider and consent]
+  Owner[Owner browser] --> Auth[Owner session and review]
+  OAuth --> Routes[Worker routes]
+  Auth --> Routes
+  Routes --> Tools[Typed Zod tool handlers]
+  Tools --> RPC[Private client proxy]
+  Routes --> RPC
+  RPC --> Store[SolarStore Durable Object]
+  Store --> Client[Paced Felicity client]
+  Client --> Vendor[Felicity Shine API]
+  Store --> SQLite[SQLite state, compressed history and telemetry]
+  OAuth --> Adapter[D1 KV adapter]
+  Adapter --> D1[MCP_STORAGE D1]
+  Store --> Domain[Pure analysis, prediction and battery estimates]
+  CLI[Local stdio or loopback HTTP] --> Tools
 ```
 
-Tests cover credential filtering, fleet pagination, concurrent authentication and a real MCP protocol handshake. Cloud tests also cover OAuth, token refresh, access controls and collection using synthetic fixtures. Build the cloud bundle before running the full suite; see [cloud verification commands](docs/cloud.md#verify-before-switching-clients). Live deployment checks are separate; no private account data is included in this repository.
+- `cloud/worker.mjs` preserves the deployed entrypoint and re-exports `src/index.ts` and `SolarStore`. Wrangler bindings, routes, migrations, compatibility settings, assets and schema SQL are unchanged.
+- `src/auth/` owns consent, constant-time owner checks, hashed session cookies, local dashboard handoff and AES-GCM vendor-session caching. `src/http/` owns private RPC and response serialization. `src/index.ts` wires the provider and routes.
+- `src/tools/` registers typed Zod shapes through one MCP result/error mapper. Handler argument types are inferred from each shape. `src/domain/` contains pure analysis and the single-submit control state machine. `src/lib/errors.ts` distinguishes access, validation and provider failures without changing wire messages.
+- `src/services/client.ts` owns vendor authentication, serialized requests, retries, membership checks, pagination and memoization. `src/storage/` owns `SolarStore` SQLite and D1 persistence. `src/node/server.ts` provides the local transports; `src/server.mjs` remains a compatibility launcher after building.
+
+### Authentication and storage
+
+OAuth clients register and request scopes; `/authorize` verifies the configured owner or a secure owner session, then records grants through the D1-backed `OAUTH_KV` adapter. Read and widget access cannot submit inverter changes. `solar:write` enables the existing control workflow. Explicitly unlimited refresh/client registration lifetimes are retained; removing an explicit `undefined` would reinstate provider defaults. Owner review POSTs require the same origin.
+
+`MCP_STORAGE` retains the `kv_entries` table and expiry index from `cloud/d1-schema.sql`. The unchanged `SOLAR_STORE` binding reaches the unchanged `SolarStore` class with SQLite tables `state`, `daily`, `telemetry`, `pending` and `login_limits`. Existing serialized records, compressed history and control-plan keys remain readable. Vendor session ciphertext stays in the object; its AES key comes from the existing Worker secret. No secret or resource setup is part of this rewrite.
+
+Dynamic vendor JSON and versioned SQLite JSON are explicit, documented permissive boundaries (`VendorData` and `StoredValue`). Domain samples, devices, control plans, client ports and inferred tool inputs use concrete types. No type-check suppression is used.
+
+## Development and verification
+
+Requires Node 22 or newer. No account credentials are required for checks.
+
+```sh
+npm ci
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm start
+```
+
+`typecheck` enables `strict`, `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes` for runtime and tests. ESLint uses typescript-eslint and Prettier. `build` emits the local Node distribution and invokes **only** `wrangler deploy --dry-run`; it does not deploy or access live storage. `npm test` builds a local Worker bundle automatically. After an existing build, `SKIP_WORKER_BUILD=1 npm test` avoids rebuilding it. CI performs all four checks on pushes and pull requests using Node 22 and no secrets.
+
+Vitest runs the typed regression suite and a real bundled Worker in Miniflare with ephemeral D1/SQLite and a fake outbound vendor service. Global live fetch is disabled. Tests cover OAuth consent/CSRF, cookies, token refresh/expiry, scope separation, inaccessible plants/devices, collectors, session encryption, command freshness, exact confirmation, duplicate submissions, uncertain outcomes, read-back verification and analytical edge cases. One retained optional test requires a separately supplied scoped production artifact and is skipped by default; production access is never required.
+
+Before rewriting, commit `f683169` recorded `tests/fixtures/mcp-contract.json` from the original JavaScript at base `0b28984`. The contract suite uses actual MCP SDK transports to compare **every** name, JSON schema, default, description, annotation and ordering in all three profiles: 16 read tools, 18 local-control tools and 20 cloud-write tools. It also replays 63 deterministic calls and compares their results and vendor requests. The golden file must not be regenerated from the TypeScript implementation. To reproduce it, use a separate checkout at the characterization commit and run `node scripts/contract/record.mjs` there.
+
+### Deployment boundary
+
+Version 0.2.0 changes implementation and local build paths; live connectors keep their current code until a separate deployment is approved and performed. This PR requires no D1 migration, binding, route, Durable Object class or secret change. Rebuild local launchers before switching clients. A future operator should compare deployed bindings/settings, verify existing OAuth grant continuity and stored history, and smoke-test read tools before separately approving any hardware write. Offline tests prove compatibility for recorded cases; they cannot prove vendor availability or the contents of production storage.
 
 ## Inspiration
 
