@@ -45,6 +45,16 @@ class DeploymentTests(unittest.TestCase):
         self.assertNotIn("synthetic-key", output.getvalue())
         self.assertNotIn("synthetic-account", output.getvalue())
 
+    def test_abbreviated_bypass_is_rejected_before_credentials_or_commands(self):
+        with patch.object(deploy, "load_credentials") as credentials, patch.object(
+            deploy.subprocess, "run",
+        ) as run, contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                deploy.main(["--no-except"])
+            self.assertEqual(error.exception.code, 2)
+            credentials.assert_not_called()
+            run.assert_not_called()
+
     def test_build_failure_blocks_deploy(self):
         with patch.object(deploy.subprocess, "run", side_effect=[
             SimpleNamespace(returncode=0), SimpleNamespace(returncode=2),

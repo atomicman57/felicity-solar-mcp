@@ -19,6 +19,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m unittest discover
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
@@ -27,3 +31,22 @@ jobs:
       - run: npm test
         env:
           SKIP_WORKER_BUILD: "1"
+
+  worker-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: python3 scripts/contract/verify-worker-replay.py

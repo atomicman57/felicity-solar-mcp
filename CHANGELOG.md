@@ -1,5 +1,26 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- The dashboard now selects the first returned plant when there is no saved
+  selection or matching configured default. To choose a default for a private
+  installation, set `data-default-plant-id` on the `<html>` element in the locally
+  served `cloud/public/index.html`. An existing selection takes precedence; an
+  unavailable configured default falls back to the first plant. Keep private
+  identifiers out of committed HTML.
+
+### Fixed
+
+- The Mac menu bar launcher logs a value-free diagnostic when the server entry
+  is missing, its configured path is relative, Node is unavailable, or launch
+  fails. Installations relying on the former hardcoded launcher path must build
+  the Node entry and configure its absolute path before upgrading. For example:
+  `defaults write com.blessing.FelicitySolar localServerPath "<path>"`, replacing
+  `<path>` with a trusted absolute path to `dist/node/server.js`. See the
+  [launcher configuration](docs/cloud.md#mac-local-backend-launcher) for precedence.
+
 ## 0.2.0
 
 - Rewrite the MCP server, Worker, OAuth/session layer, vendor client, control state machine and analysis in strict TypeScript with inferred Zod inputs and typed domain models.
