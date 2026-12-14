@@ -17,7 +17,7 @@ export function batteryCharge(devices: Device[], snapshots: (Snapshot | null)[],
         fresh = observedAt && Number.isFinite(age) && age >= -60000 && age <= 900000;
       const soc = num(raw?.battSoc ?? raw?.emsSoc),
         watts = num(raw?.bmsPower),
-        capacityKwh = capacities[b.deviceModel] ?? null;
+        capacityKwh = capacities[b.deviceModel ?? ""] ?? null;
       const valid =
         fresh && capacityKwh && soc !== null && soc >= 0 && soc <= 100 && watts !== null;
       const charging = valid && watts! > 0 && num(raw?.bmsChargingState) === 1;

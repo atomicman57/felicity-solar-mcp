@@ -5,7 +5,7 @@ let server;
 let tools;
 try {
   server = await import("../dist/node/server.js");
-  tools = await import("../dist/tools/control-tools.js");
+  tools = await import("../dist/tools/server.js");
 } catch (error) {
   if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
   console.error("Felicity MCP build is missing; run npm run build:node.");

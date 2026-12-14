@@ -1,14 +1,19 @@
 #!/usr/bin/env node
+import { logFailure } from "../lib/logging.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
-import { localControls } from "../auth/local-controls.js";
-import { createServer } from "../tools/control-tools.js";
-export { createServer } from "../tools/control-tools.js";
+import { localControls } from "../node/local-controls.js";
+import { createServer } from "../tools/server.js";
+export { createServer } from "../tools/server.js";
+import { readConfig } from "../config.js";
+import { FelicityClient } from "../vendor/felicity-client.js";
 export async function start(): Promise<void> {
+  const config = readConfig(process.env);
+  const client = new FelicityClient(config);
   if (process.argv.includes("--http")) {
-    const port = Number(process.env.FELICITY_MCP_PORT || 4318);
+    const port = config.port;
     http
       .createServer(async (req, res) => {
         if (
@@ -24,7 +29,7 @@ export async function start(): Promise<void> {
           res.end();
           return;
         }
-        const server = createServer(undefined, {}, localControls());
+        const server = createServer(client, {}, localControls(), config);
         const transport = new StreamableHTTPServerTransport({
           enableJsonResponse: true,
         });
@@ -37,15 +42,17 @@ export async function start(): Promise<void> {
             void transport.close();
             void server.close();
           });
-        } catch {
+        } catch (error) {
+          logFailure("mcp_request_failed", error);
           if (!res.headersSent) res.writeHead(500);
           res.end();
         }
       })
       .listen(port, "127.0.0.1", () =>
-        console.error("Felicity MCP listening on loopback port " + port),
+        console.error(JSON.stringify({ event: "mcp_listening", transport: "http", port })),
       );
-  } else await createServer(undefined, {}, localControls()).connect(new StdioServerTransport());
+  } else
+    await createServer(client, {}, localControls(), config).connect(new StdioServerTransport());
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await start();

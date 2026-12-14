@@ -10,3 +10,5 @@ wrangler.local.jsonc
 
 dist/
 coverage/
+
+!.env.example

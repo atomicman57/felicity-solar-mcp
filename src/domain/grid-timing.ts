@@ -1,7 +1,7 @@
 interface GridPoint {
-  observedAt?: string;
-  date?: string;
-  time?: string;
+  observedAt?: string | undefined;
+  date?: string | undefined;
+  time?: string | undefined;
   gridOn: boolean | null;
 }
 interface PreviousPoint extends GridPoint {

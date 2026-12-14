@@ -1,6 +1,9 @@
+import { readJson } from "./read-json.js";
+import { readConfig } from "../config.js";
 import type { DailySummary } from "../domain/analytics.js";
 import { analyze, summarizeHistory } from "../domain/analytics.js";
 import { generatorRuleVersion } from "../domain/generator.js";
+import { READ_METHODS } from "../domain/types.js";
 import type { SolarClient } from "../domain/types.js";
 import type { Env } from "../env.js";
 import type { SolarStore } from "../storage/solar-store.js";
@@ -24,11 +27,7 @@ export async function readInternal<T = unknown>(
   path: string,
   body?: unknown,
 ): Promise<T> {
-  const r = await internal(env, path, body),
-    d: unknown = await r.json();
-  if (!r.ok)
-    throw new Error(String((d as { error?: unknown }).error || "Cloud data is unavailable."));
-  return d as T;
+  return readJson<T>(await internal(env, path, body), "Cloud data is unavailable.");
 }
 // Rebuild dashboard source estimates from archived samples at the HTTP boundary.
 // This also supports responses from a store still serving an older analysis schema.
@@ -45,17 +44,19 @@ export async function readDashboard(env: Env, search: string) {
       new URLSearchParams({ plant: data.plant.id, start: previousDate, end: previousDate }),
   );
   const days = summarizeHistory([...previous.days, ...data.days], new Date(), {
+    ...readConfig(env),
     plantId: data.plant.id,
   }).slice(previous.days.length);
   const { weeks, heatmap, best, lowest } = analyze(days);
   return { ...data, days, weeks, heatmap, best, lowest };
 }
 export function clientProxy(env: Env): SolarClient {
+  const { timeZone } = readConfig(env);
   const c = {
-    timeZone: "Africa/Lagos",
-    stamp: () => new Date().toLocaleString("sv-SE", { timeZone: "Africa/Lagos" }),
+    timeZone,
+    stamp: () => new Date().toLocaleString("sv-SE", { timeZone }),
   };
-  for (const method of ["plants", "plant", "devices", "device", "snapshot", "chart", "request"])
+  for (const method of READ_METHODS)
     Object.assign(c, {
       [method]: (...args: unknown[]) => readInternal(env, "/rpc", { method, args }),
     });

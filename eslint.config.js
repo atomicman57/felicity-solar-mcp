@@ -10,7 +10,6 @@ export default tseslint.config(
       ".wrangler/",
       "cloud/public/",
       "scripts/**/*.mjs",
-      "src/generator.mjs",
     ],
   },
   {

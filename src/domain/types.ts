@@ -6,26 +6,26 @@
 export type VendorData = unknown;
 export interface Plant {
   id: string | number;
-  plantName?: string;
-  timeZone?: string;
-  timeZoneStr?: string;
-  timezone?: string;
+  plantName?: string | undefined;
+  timeZone?: string | undefined;
+  timeZoneStr?: string | undefined;
+  timezone?: string | undefined;
   [key: string]: unknown;
 }
 export interface Telemetry {
-  timeZone?: string;
-  dataTimeStr?: string;
+  timeZone?: string | undefined;
+  dataTimeStr?: string | undefined;
   [key: string]: unknown;
 }
 
 export interface Device {
-  id?: string | number;
+  id?: string | number | undefined;
   deviceSn: string;
   deviceType: string;
-  plantId?: string | number;
-  parentId?: string | number;
-  alias?: string;
-  deviceModel: string;
+  plantId?: string | number | undefined;
+  parentId?: string | number | undefined;
+  alias?: string | undefined;
+  deviceModel?: string | undefined;
 }
 export interface Page<T> {
   items: T[];
@@ -38,25 +38,36 @@ export interface Snapshot {
   fetchedAt?: string;
 }
 export interface Chart {
-  dataTime?: string[];
-  storageMateDTOS?: { field: string; data?: unknown[] }[];
+  dataTime?: string[] | undefined;
+  storageMateDTOS?: { field: string; data?: unknown[] | undefined }[] | undefined;
   pvOutputKwh?: unknown;
 }
+
 export interface ChartQuery {
   plantId?: string | undefined;
   deviceSn?: string | undefined;
   date: string;
-  period?: "hour" | "month" | "year";
-  kind?: "power" | "soc" | "energy";
-  fields?: string[];
+  period?: "hour" | "month" | "year" | undefined;
+  kind?: "power" | "soc" | "energy" | undefined;
+  fields?: string[] | undefined;
 }
 export interface RequestOptions {
-  method?: string;
-  login?: boolean;
-  retry?: number;
-  allowRetry?: boolean;
+  method?: string | undefined;
+  login?: boolean | undefined;
+  retry?: number | undefined;
+  allowRetry?: boolean | undefined;
 }
-export interface SolarClient {
+export const READ_METHODS = [
+  "plants",
+  "plant",
+  "devices",
+  "device",
+  "snapshot",
+  "chart",
+  "request",
+] as const;
+export type ReadMethod = (typeof READ_METHODS)[number];
+export interface SolarClient extends Record<ReadMethod, unknown> {
   timeZone: string;
   stamp(): string;
   request<T = unknown>(endpoint: string, body?: unknown, options?: RequestOptions): Promise<T>;
@@ -80,20 +91,20 @@ export interface Sample {
   grid: number | null;
   load: number | null;
   soc: number | null;
-  charge?: number | null;
-  discharge?: number | null;
-  voltage?: number | null;
-  temp?: number | null;
+  charge?: number | null | undefined;
+  discharge?: number | null | undefined;
+  voltage?: number | null | undefined;
+  temp?: number | null | undefined;
   gridOn: boolean | null;
-  observedAt?: string;
-  rawGridOn?: boolean | null;
-  rawGrid?: number | null;
-  sourceCorrection?: string;
-  generatorOn?: boolean | null;
-  generatorInferred?: boolean;
-  generatorSolarStatus?: string;
-  generatorContext?: GeneratorContext;
-  syntheticGeneratorGap?: boolean;
+  observedAt?: string | undefined;
+  rawGridOn?: boolean | null | undefined;
+  rawGrid?: number | null | undefined;
+  sourceCorrection?: string | undefined;
+  generatorOn?: boolean | null | undefined;
+  generatorInferred?: boolean | undefined;
+  generatorSolarStatus?: string | undefined;
+  generatorContext?: GeneratorContext | undefined;
+  syntheticGeneratorGap?: boolean | undefined;
 }
 export interface HistoryRecord {
   date: string;
@@ -123,7 +134,7 @@ export interface Setting {
 }
 export interface SettingsSnapshot {
   deviceSn: string;
-  model: string;
+  model: string | undefined;
   plantId?: string | number | undefined;
   observedLocal: string | null;
   observedAt: string | null;
@@ -144,7 +155,7 @@ export interface ConfirmArgs extends PrepareArgs {
 }
 export interface Plan extends PrepareArgs {
   id: string;
-  model: string;
+  model: string | undefined;
   plantId?: string | number | undefined;
   label: string;
   operation: string;

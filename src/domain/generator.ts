@@ -1,19 +1,22 @@
 import type { GeneratorContext, Sample } from "./types.js";
 // Configured source corrections retain raw observations.
-import { getNoUtilityDays } from "../generator.mjs";
+import { DEFAULT_TIME_ZONE } from "../lib/dates.js";
 export const generatorRuleVersion = "load500-soc10-solar-bracketed-gaps-v2";
 const number = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
-export function daytimeSolarEvidence(date: string, samples: Sample[], now = new Date()) {
+export function daytimeSolarEvidence(
+  date: string,
+  samples: Sample[],
+  now = new Date(),
+  timeZone = DEFAULT_TIME_ZONE,
+) {
   const daylight = samples.filter(
     (s) => !s.syntheticGeneratorGap && s.minute >= 360 && s.minute < 1080,
   );
   if (daylight.some((s) => number(s.pv) && s.pv > 0 && number(s.charge) && s.charge > 0))
     return "observed";
-  const today = now.toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" });
-  const hour = Number(
-    now.toLocaleTimeString("en-GB", { timeZone: "Africa/Lagos", hour12: false }).slice(0, 2),
-  );
+  const today = now.toLocaleDateString("en-CA", { timeZone });
+  const hour = Number(now.toLocaleTimeString("en-GB", { timeZone, hour12: false }).slice(0, 2));
   return date < today || (date === today && hour >= 12) ? "not_observed" : "pending_daylight";
 }
 export function sourceSamples(
@@ -22,9 +25,11 @@ export function sourceSamples(
   plantId?: string,
   prior: GeneratorContext | null = null,
   now = new Date(),
+  noUtilityDays: ReadonlySet<string> = new Set(),
+  timeZone = DEFAULT_TIME_ZONE,
 ) {
-  const corrected = getNoUtilityDays().has(`${plantId}:${date}`),
-    solarStatus = daytimeSolarEvidence(date, samples, now);
+  const corrected = noUtilityDays.has(`${plantId}:${date}`),
+    solarStatus = daytimeSolarEvidence(date, samples, now, timeZone);
   const rows = samples
     .filter(
       (s) =>
@@ -156,8 +161,12 @@ export function generatorUsage(samples: Sample[], limit = 1440) {
     generatorWindows: windows,
   };
 }
-export function sourceNote(date: string, plantId?: string) {
-  return getNoUtilityDays().has(`${plantId}:${date}`)
+export function sourceNote(
+  date: string,
+  plantId?: string,
+  noUtilityDays: ReadonlySet<string> = new Set(),
+) {
+  return noUtilityDays.has(`${plantId}:${date}`)
     ? "Owner confirmed no grid power all day. Brief generator AC input excluded from grid totals. Generator use was reported at night; estimates require battery ≤10%, grid off and load below 500 W. Gaps count only when brief, supported on both sides by generator readings, and daytime PV/charging activity is present."
     : null;
 }

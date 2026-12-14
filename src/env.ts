@@ -3,6 +3,7 @@ export interface Env {
   MCP_STORAGE: D1Database;
   SOLAR_STORE: DurableObjectNamespace;
   ASSETS: Fetcher;
+  FELICITY_TIMEZONE?: string;
   FELICITY_USER?: string;
   FELICITY_PASS?: string;
   FELICITY_NO_UTILITY_DAYS?: string;
