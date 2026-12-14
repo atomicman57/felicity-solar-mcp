@@ -3,8 +3,21 @@
  * This is the sole permissive external JSON boundary: retain unknown fields and
  * coercion semantics instead of silently dropping data during this compatibility port.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type VendorData = any;
+export type VendorData = unknown;
+export interface Plant {
+  id: string | number;
+  plantName?: string;
+  timeZone?: string;
+  timeZoneStr?: string;
+  timezone?: string;
+  [key: string]: unknown;
+}
+export interface Telemetry {
+  timeZone?: string;
+  dataTimeStr?: string;
+  [key: string]: unknown;
+}
+
 export interface Device {
   id?: string | number;
   deviceSn: string;
@@ -21,7 +34,7 @@ export interface Page<T> {
 }
 export interface Snapshot {
   device: Device;
-  snapshot: VendorData;
+  snapshot: Telemetry | null;
   fetchedAt?: string;
 }
 export interface Chart {
@@ -46,9 +59,9 @@ export interface RequestOptions {
 export interface SolarClient {
   timeZone: string;
   stamp(): string;
-  request(endpoint: string, body?: unknown, options?: RequestOptions): Promise<VendorData>;
-  plants(): Promise<Page<VendorData>>;
-  plant(id: string): Promise<VendorData>;
+  request<T = unknown>(endpoint: string, body?: unknown, options?: RequestOptions): Promise<T>;
+  plants(): Promise<Page<Plant>>;
+  plant(id: string): Promise<Plant>;
   devices(plantId?: string): Promise<Page<Device>>;
   device(sn: string | undefined): Promise<Device>;
   snapshot(sn: string): Promise<Snapshot>;

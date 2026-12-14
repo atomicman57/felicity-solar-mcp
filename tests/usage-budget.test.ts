@@ -6,7 +6,7 @@ import { FelicityClient } from "../src/services/client.js";
 import { fake } from "./helpers/fakes.js";
 
 test("Vendor session survives a new client without plaintext persistence or another login", async () => {
-  let record: VendorData = null;
+  let record: import("../src/auth/client-session.js").SessionRecord | null = null;
   const env = { SESSION_ENCRYPTION_KEY: "ab".repeat(32), FELICITY_USER: "fixture" };
   const cache = makeCloudSessionCache(
     env,
@@ -31,7 +31,7 @@ test("Vendor session survives a new client without plaintext persistence or anot
     () => {},
   );
   assert.equal(await wrong!.load(), null);
-  record.ciphertext = "AAAA";
+  (record as unknown as import("../src/auth/client-session.js").SessionRecord).ciphertext = "AAAA";
   assert.equal(await cache!.load(), null);
   await cache!.save(null);
   assert.equal(record, null);
@@ -61,7 +61,7 @@ test("Background provider rate limits return immediately without retries", async
 test("Collection deadline cancels an in-flight request", async () => {
   const c = new FelicityClient({
     fetcher: fake<typeof fetch>(
-      async (_: VendorData, options: VendorData) =>
+      async (_: VendorData, options: { signal: AbortSignal }) =>
         new Promise((resolve, reject) => {
           options.signal.addEventListener("abort", () => reject(options.signal.reason), {
             once: true,
@@ -82,7 +82,7 @@ test("Chart authorization uses plant membership without fetching extra plant det
   c.plant = () => {
     throw Error("Redundant plant details");
   };
-  c.request = async () => ({});
+  c.request = fake<typeof c.request>(async () => ({}));
   await c.chart({ plantId: "fixture", date: "2026-10-27" });
   await assert.rejects(c.chart({ plantId: "other", date: "2026-10-27" }), /not accessible/);
 });

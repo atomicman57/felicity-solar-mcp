@@ -238,7 +238,8 @@ export function createServer(c: SolarClient = client, overrides: ToolOverrides =
       )?.[1];
       for (const d of devices) {
         try {
-          const { snapshot: x } = await c.snapshot(d.deviceSn);
+          const { snapshot } = await c.snapshot(d.deviceSn);
+          const x = snapshot!;
           const tz = offset || /^UTC([+-]\d{2}:\d{2})$/.exec(x.timeZone || "")?.[1];
           const at = x.dataTimeStr && tz ? new Date(x.dataTimeStr.replace(" ", "T") + tz) : null;
           const ageSeconds = at && !Number.isNaN(+at) ? (Date.now() - +at) / 1000 : null;

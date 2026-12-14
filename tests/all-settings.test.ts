@@ -45,11 +45,11 @@ function fixture() {
     ...r,
   }));
   const values = { batty: 3, cutoff: 480, schedule: 20 * 256 + 30, locked: 2, buzzer: 1 };
-  let sent: VendorData;
+  let sent: import("./helpers/fakes.js").CommandBody;
   const client = fake<SolarClient>({
     timeZone: "Africa/Lagos",
     device: async () => ({ deviceType: "OG" }),
-    request: async (path: string, body: VendorData) => {
+    request: async (path: string, body: import("./helpers/fakes.js").CommandBody) => {
       if (path.endsWith("config") && !path.includes("permission"))
         return {
           mapping: Object.fromEntries([...new Set(fields.flatMap(Object.keys))].map((k) => [k, k])),
@@ -107,10 +107,10 @@ test("Time commands use vendor high/low bytes; numeric commands retain displayed
   assert.equal(f.sent().deviceCommands[0]!.fieldValue, 49.2);
 });
 test("Local MCP bridge exposes prepare/read/status but no apply and restricts destinations", async () => {
-  const calls: VendorData[] = [],
+  const calls: { url: string; init: RequestInit & { body: string } }[] = [],
     c = localControls({
       fetcher: fake<typeof fetch>(async (url: string, init: RequestInit) => {
-        calls.push({ url: String(url), init });
+        calls.push({ url: String(url), init: init as RequestInit & { body: string } });
         return { ok: true, json: async () => ({ id: "fixture" }) };
       }),
     });

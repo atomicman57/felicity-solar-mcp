@@ -191,3 +191,10 @@ Open **Settings** in the dashboard. Everyday editable controls appear first; **S
 The charging summary shows measured DC amps per battery and total, BMS-reported maximum current per battery and total, and configured inverter charging limits. Missing/stale telemetry and incomplete totals remain unknown. BMS limits are readings, not writable inverter controls.
 
 MCP exposes `get_inverter_settings`, `prepare_inverter_change`, `get_inverter_change_status`, and `get_battery_charging`. Use a setting key returned by the read tool; stable charging/priority aliases remain supported. Numeric values use displayed units; schedules use `HH:MM`. Hosted MCP adds direct `set_charging_current` and exact-plan `confirm_inverter_change` tools. Preparation also returns an owner review URL as a fallback (required for device actions). Local MCP uses the local dashboard for review; restart the MCP connection after updating. Hosted MCP requires deployment of the Worker and may require refreshing the client's cached tool definitions.
+
+### Existing local launch configurations
+
+After updating, run `npm ci && npm run build:node`, then restart your MCP client.
+Use `node dist/node/server.js` for local stdio. The legacy `src/server.mjs`
+launcher remains supported and prints `run npm run build:node` if compiled
+output is missing. The build includes the public RSA key used for vendor login.

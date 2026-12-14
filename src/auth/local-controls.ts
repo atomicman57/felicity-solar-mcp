@@ -1,4 +1,4 @@
-import type { ControlPort, VendorData } from "../domain/types.js";
+import type { ControlPort, PublicPlan, SettingsSnapshot } from "../domain/types.js";
 // The local dashboard owns vendor authentication and hardware approval.
 // MCP can prepare and inspect changes, but cannot apply them.
 export function localControls({
@@ -13,7 +13,7 @@ export function localControls({
     base.password
   )
     throw new Error("Local dashboard must use an HTTP loopback URL");
-  const request = async (path: string, body?: unknown): Promise<VendorData> => {
+  const request = async <T>(path: string, body?: unknown): Promise<T> => {
     let r;
     try {
       r = await fetcher(new URL(path, base), {
@@ -28,12 +28,13 @@ export function localControls({
     }
     const data = (await r.json()) as { error?: string };
     if (!r.ok) throw new Error(data.error || "Dashboard request failed");
-    return data;
+    return data as T;
   };
   return {
-    read: (deviceSn) => request("/api/inverter-settings?deviceSn=" + encodeURIComponent(deviceSn)),
-    prepare: (args) => request("/api/inverter-changes", { ...args, action: "prepare" }),
+    read: (deviceSn) =>
+      request<SettingsSnapshot>("/api/inverter-settings?deviceSn=" + encodeURIComponent(deviceSn)),
+    prepare: (args) => request<PublicPlan>("/api/inverter-changes", { ...args, action: "prepare" }),
     status: (changeId) =>
-      request("/api/inverter-changes?id=" + encodeURIComponent(changeId) + "&status=1"),
+      request<PublicPlan>("/api/inverter-changes?id=" + encodeURIComponent(changeId) + "&status=1"),
   };
 }

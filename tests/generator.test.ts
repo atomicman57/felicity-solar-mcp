@@ -3,10 +3,10 @@ import { test } from "vitest";
 import { gridEnergy, powerRecord } from "../cloud/public/power.js";
 import { summarize, summarizeHistory } from "../src/domain/analytics.js";
 import { generatorUsage, sourceSamples } from "../src/domain/generator.js";
-import type { Sample, VendorData } from "../src/domain/types.js";
+import type { Sample } from "../src/domain/types.js";
 import { noUtilityDays } from "../src/generator.mjs";
 const correctedPlant = [...noUtilityDays][0]!.split(":")[0]!;
-const sample = (minute: number, load = 0, gridOn = false, soc: number | null = 5): VendorData => ({
+const sample = (minute: number, load = 0, gridOn = false, soc: number | null = 5) => ({
   date: "2026-10-20",
   time: "00:00",
   minute,
@@ -18,12 +18,11 @@ const sample = (minute: number, load = 0, gridOn = false, soc: number | null = 5
   charge: 0,
   discharge: 0,
 });
-const withSolar = (samples: Sample[]): VendorData => [
+const withSolar = (samples: Sample[]) => [
   ...samples,
   { ...sample(720, 1000, true, 50), pv: 500, charge: 300 },
 ];
-const source = (samples: Sample[]): VendorData =>
-  sourceSamples("2026-10-19", withSolar(samples), "other");
+const source = (samples: Sample[]) => sourceSamples("2026-10-19", withSolar(samples), "other");
 test("a session starts only with battery at or below 10%, grid off and load strictly below 500 W", () => {
   const r = source([
     sample(0, 0, false, 11),
@@ -66,15 +65,15 @@ test("brief gaps bracketed by generator readings and daytime charging are separa
   assert.equal(map.hours[0]!.unknown, 40);
   assert.equal(map.hours[0]!.generator, 20);
   assert.equal(map.hours[0]!.inferred, 10);
-  assert.equal(r.find((s: VendorData) => s.minute === 5).gridOn, null);
-  assert.equal(r.find((s: VendorData) => s.minute === 5).load, null);
+  assert.equal(r.find((s) => s.minute === 5)!.gridOn, null);
+  assert.equal(r.find((s) => s.minute === 5)!.load, null);
   assert.equal(gridEnergy(r, 30).knownHours, 20 / 60);
 });
 test("high battery, unknown battery, or last-known grid on cannot turn a reporting gap into generator time", () => {
   for (const first of [sample(0, 0, false, 50), sample(0, 0, false, null), sample(0, 0, true, 0)]) {
     const r = source([first]);
     assert.equal(
-      r.some((s: VendorData) => s.syntheticGeneratorGap),
+      r.some((s) => s.syntheticGeneratorGap),
       false,
     );
     assert.equal(generatorUsage(r, 30).generatorHours, first.soc === null ? null : 0);
@@ -116,7 +115,7 @@ test("reprocessing gap estimates never treats synthetic samples as measurement e
   ]);
   const rebuilt = source(first);
   assert.deepEqual(generatorUsage(first, 25), generatorUsage(rebuilt, 25));
-  assert.equal(rebuilt.find((s: VendorData) => s.minute === 5).soc, null);
+  assert.equal(rebuilt.find((s) => s.minute === 5)!.soc, null);
 });
 test("owner correction remains scoped and preserves raw AC input observations", () => {
   const input = withSolar([{ ...sample(1295, 1154, true, 27), grid: 1292 }]);
@@ -137,10 +136,10 @@ test("owner correction remains scoped and preserves raw AC input observations", 
 
 test("an entire day without PV/charging is unknown, not generator use or a confirmed fault", () => {
   const rows = [sample(0, 0, false, 0), sample(5, 0, false, 0), sample(720, 0, false, 0)];
-  const result: VendorData = summarize("2026-10-19", rows, null, new Date("2026-10-22T12:00:00Z"));
+  const result = summarize("2026-10-19", rows, null, new Date("2026-10-22T12:00:00Z"));
   assert.equal(result.generatorHours, null);
   assert.equal(result.generatorInferredHours, 0);
-  assert.match(result.generatorDataIssue, /Possible missing data or system issue/);
+  assert.match(result.generatorDataIssue!, /Possible missing data or system issue/);
 });
 test("long, trailing and one-sided gaps are never counted, even with low battery and solar activity", () => {
   for (const rows of [
@@ -152,7 +151,7 @@ test("long, trailing and one-sided gaps are never counted, even with low battery
     const values = source(rows);
     assert.equal(generatorUsage(values, 60).generatorInferredHours, 0);
     assert.equal(
-      values.some((s: VendorData) => s.syntheticGeneratorGap),
+      values.some((s) => s.syntheticGeneratorGap),
       false,
     );
   }

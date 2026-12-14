@@ -3,7 +3,8 @@ import { analyze, summarizeHistory } from "../domain/analytics.js";
 import { generatorRuleVersion } from "../domain/generator.js";
 import type { SolarClient } from "../domain/types.js";
 import type { Env } from "../env.js";
-import type { StoredValue } from "../storage/solar-store.js";
+import type { SolarStore } from "../storage/solar-store.js";
+type Dashboard = Awaited<ReturnType<SolarStore["dashboard"]>>;
 const store = (env: Env) => env.SOLAR_STORE.get(env.SOLAR_STORE.idFromName("owner"));
 export function internal(env: Env, path: string, body?: unknown) {
   return store(env).fetch(
@@ -18,22 +19,27 @@ export function internal(env: Env, path: string, body?: unknown) {
     }),
   );
 }
-export async function readInternal(env: Env, path: string, body?: unknown): Promise<StoredValue> {
+export async function readInternal<T = unknown>(
+  env: Env,
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const r = await internal(env, path, body),
-    d = (await r.json()) as StoredValue;
-  if (!r.ok) throw new Error(d.error || "Cloud data is unavailable.");
-  return d;
+    d: unknown = await r.json();
+  if (!r.ok)
+    throw new Error(String((d as { error?: unknown }).error || "Cloud data is unavailable."));
+  return d as T;
 }
 // Rebuild dashboard source estimates from archived samples at the HTTP boundary.
 // This also supports responses from a store still serving an older analysis schema.
 export async function readDashboard(env: Env, search: string) {
-  const data = await readInternal(env, "/dashboard" + search);
+  const data = await readInternal<Dashboard>(env, "/dashboard" + search);
   if (data.days.every((day: DailySummary) => day.generatorRuleVersion === generatorRuleVersion))
     return data;
-  const previousDate = new Date(Date.parse(data.range.start + "T12:00:00Z") - 86400000)
+  const previousDate = new Date(Date.parse(data.range.start! + "T12:00:00Z") - 86400000)
     .toISOString()
     .slice(0, 10);
-  const previous = await readInternal(
+  const previous = await readInternal<Dashboard>(
     env,
     "/dashboard?" +
       new URLSearchParams({ plant: data.plant.id, start: previousDate, end: previousDate }),

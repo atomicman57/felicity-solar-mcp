@@ -1,3 +1,12 @@
+import type { SolarStore } from "../src/storage/solar-store.js";
+type Dashboard = Awaited<ReturnType<SolarStore["dashboard"]>>;
+type Tokens = {
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+  client_id: string;
+  exchange: string;
+};
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
@@ -5,136 +14,10 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "vitest";
-import type { VendorData } from "../src/domain/types.js";
 import { D1KV } from "../src/storage/d1-kv.js";
-import { fake } from "./helpers/fakes.js";
+import { fake, toolResult } from "./helpers/fakes.js";
 const origin = "https://solar.example.test";
-const user = ["owner", "example.test"].join(String.fromCharCode(64)),
-  password = "synthetic-fixture-password";
-const stamp = () => new Date().toLocaleString("sv-SE", { timeZone: "Africa/Lagos" });
-const vendorControls: { total: number; submissions: VendorData[] } = { total: 60, submissions: [] };
-async function fakeVendor(req: Request) {
-  const path = new URL(req.url).pathname;
-  let data;
-  if (path === "/userlogin") data = { token: "synthetic-vendor-token" };
-  else if (path === "/plant/list_condition_plant")
-    data = {
-      dataList: [{ id: "test-plant", plantName: "Example house" }],
-      total: 1,
-    };
-  else if (path === "/device/list_device_all_type")
-    data = {
-      dataList: [
-        {
-          deviceSn: "fixture-inverter",
-          deviceType: "OG",
-          plantId: "test-plant",
-        },
-      ],
-      total: 1,
-    };
-  else if (path === "/plant/plantDetails") data = { id: "test-plant", timeZone: "UTC+01:00" };
-  else if (path === "/device/get_device_snapshot")
-    data = {
-      dataTimeStr: stamp(),
-      acRInVolt: "230",
-      emsSoc: "60",
-      pvTotalPower: "500",
-      acTotalOutActPower: "200",
-      acTtlInpower: "100",
-      reportFreq: 300,
-    };
-  else if (
-    [
-      "/storageRealtimeData/list_storageRealtimeData_new",
-      "/device/device_warring_list",
-      "/device/warring/group",
-    ].includes(path)
-  )
-    data = { dataList: [], total: 0 };
-  else if (path === "/storageRealtimeData/display") data = [{ field: "acRInVolt", unit: "V" }];
-  else if (path === "/deviceCommand/get_command_product_setting_config") {
-    const fields = [
-      "fieldName",
-      "showNameEn",
-      "editEnable",
-      "showEnable",
-      "dataHandlerType",
-      "unit",
-      "min",
-      "max",
-      "step",
-      "groupId",
-      "paramType",
-      "useType",
-    ];
-    data = {
-      mapping: Object.fromEntries(fields.map((f) => [f, f])),
-      compressMetadataList: [
-        {
-          fieldName: "mccur",
-          showNameEn: "Maximum charging current",
-          editEnable: 1,
-          showEnable: 1,
-          dataHandlerType: 0,
-          unit: "A",
-          min: 10,
-          max: 100,
-          step: 10,
-          groupId: 1,
-          paramType: 0,
-          useType: 1,
-        },
-        {
-          fieldName: "maccurr",
-          showNameEn: "Maximum grid charging current",
-          editEnable: 1,
-          showEnable: 1,
-          dataHandlerType: 0,
-          unit: "A",
-          min: 0,
-          max: 100,
-          step: 10,
-          groupId: 1,
-          paramType: 0,
-          useType: 1,
-        },
-      ],
-    };
-  } else if (path === "/productSettingPermissionConfig/get_product_setting_permission_config")
-    data = [{ useType: 1, params: [{ name: "mccur" }, { name: "maccurr" }] }];
-  else if (path === "/deviceCommand/get_command_setting_original_value")
-    data = {
-      mccur: vendorControls.total,
-      maccurr: 20,
-      timezone: "UTC+01:00",
-      dateTime: new Date(Date.now() + 1000).toLocaleString("sv-SE", {
-        timeZone: "Africa/Lagos",
-      }),
-    };
-  else if (path === "/deviceCommand/create_setting_command") {
-    const command = (await req.json()) as VendorData;
-    vendorControls.submissions.push(command);
-    vendorControls.total = command.deviceCommands[0]!.fieldValue;
-    data = [{ id: "fixture-command-1" }];
-  } else if (path === "/deviceCommand/get_device_command_status") data = { result: 1 };
-  else if (path === "/device/get_energy_flow2") data = { gridPower: 100 };
-  else if (path === "/storageRealtimeData/chart_storageRealtimeData_mate") {
-    const b = (await req.json()) as VendorData;
-    const series =
-      b.chartScopeType === 3
-        ? [{ field: "emsSoc", data: ["60", "60"] }]
-        : b.field?.includes("acRInVolt")
-          ? [{ field: "acRInVolt", data: ["230", "230"] }]
-          : [{ field: "pvElectricity", data: ["500", "500"] }];
-    data = {
-      dataTime: ["00:00", "00:05"],
-      storageMateDTOS: series,
-      pvOutputKwh: 1,
-    };
-  } else return Response.json({ code: 404 }) as VendorData;
-  return Response.json({ code: 200, data }) as VendorData;
-}
+import { fakeVendor, vendorControls, user, password, stamp } from "./helpers/vendor.js";
 test(
   "Workers OAuth, private data, cloud collector, native scopes and MCP protocol",
   { timeout: 120000 },
@@ -178,7 +61,10 @@ test(
         await initialBindings.MCP_STORAGE.prepare(sql).run();
       const health = await call("/health");
       assert.equal(health.status, 200, await health.text());
-      const anonymous = (await (await call("/api/status")).json()) as VendorData;
+      const anonymous = (await (await call("/api/status")).json()) as {
+        connected: boolean;
+        plants: unknown[];
+      };
       assert.equal(anonymous.connected, false);
       assert.deepEqual(anonymous.plants, []);
       assert.equal((await call("/api/dashboard")).status, 401);
@@ -223,9 +109,9 @@ test(
       );
       const dashboard = (await (
         await call("/api/dashboard", { headers: { Cookie: ownerCookie } })
-      ).json()) as VendorData;
+      ).json()) as Dashboard;
       assert.equal(dashboard.plant.name, "Example house");
-      assert.equal(dashboard.current.gridOn, true);
+      assert.equal(dashboard.current!.gridOn, true);
       assert.equal(dashboard.inverterLoads[0]!.loadWatts, 200);
       assert.equal(dashboard.batteryRuntime.status, "unavailable");
       assert.equal(dashboard.batteryRuntime.hours, null);
@@ -235,7 +121,7 @@ test(
         await call("/api/dashboard?start=2024-02-28&end=2024-03-01", {
           headers: { Cookie: ownerCookie },
         })
-      ).json()) as VendorData;
+      ).json()) as Dashboard;
       assert.equal(custom.range.start, "2024-02-28");
       assert.equal(custom.range.end, "2024-03-01");
       assert.equal(custom.days.length, 3);
@@ -309,14 +195,14 @@ test(
         await call("/api/dashboard?start=2024-02-29&end=2024-02-29", {
           headers: { Cookie: ownerCookie },
         })
-      ).json()) as VendorData;
+      ).json()) as Dashboard;
       assert.equal(generatorDay.days[0]!.generatorHours, 15 / 60);
       assert.equal(generatorDay.days[0]!.generatorInferredHours, 5 / 60);
       assert.deepEqual(generatorDay.days[0]!.generatorWindows, [
         { start: 400, end: 415, inferredMinutes: 5 },
       ]);
-      assert.equal(generatorDay.days[0]!.samples[1]!.generatorOn, true);
-      assert.equal(generatorDay.days[0]!.samples[1]!.generatorInferred, true);
+      assert.equal(generatorDay.days[0]!.samples![1]!.generatorOn, true);
+      assert.equal(generatorDay.days[0]!.samples![1]!.generatorInferred, true);
       const reversed = await call("/api/dashboard?start=2024-03-01&end=2024-02-28", {
         headers: { Cookie: ownerCookie },
       });
@@ -324,10 +210,10 @@ test(
 
       let authorizationFlow = 0;
       async function tokenFor(
-        scopes: VendorData,
+        scopes: string[],
         redirect = "https://client.example.test/callback",
         browser = false,
-        existingClientId = null,
+        existingClientId: string | null = null,
       ) {
         const reg = existingClientId
           ? null
@@ -345,7 +231,7 @@ test(
         if (reg) assert.equal(reg.status, 201);
         const { client_id } = existingClientId
             ? { client_id: existingClientId }
-            : ((await reg!.json()) as VendorData),
+            : ((await reg!.json()) as { client_id: string }),
           verifier = "fixture-verifier-abcdefghijklmnopqrstuvwxyz-1234567890",
           challenge = createHash("sha256").update(verifier).digest("base64url");
         const params = new URLSearchParams({
@@ -450,7 +336,7 @@ test(
         });
         assert.equal(tokens.status, 200);
         return {
-          ...((await tokens.json()) as VendorData),
+          ...((await tokens.json()) as Tokens),
           client_id,
           exchange: exchange.toString(),
         };
@@ -458,7 +344,7 @@ test(
       const tokens = await tokenFor(["solar:read", "offline_access"]);
       assert.ok(tokens.refresh_token);
       assert.equal(tokens.expires_in, 365 * 86400);
-      async function assertPersistentGrant(tokenSet: VendorData) {
+      async function assertPersistentGrant(tokenSet: Tokens) {
         const [, grantId] = tokenSet.refresh_token.split(":");
         const key = `grant:${user}:${grantId}`;
         const grant = await bindings.OAUTH_KV.get<{ expiresAt?: number }>(key, "json");
@@ -466,14 +352,14 @@ test(
         assert.equal(grant.expiresAt, undefined, "no absolute or idle grant expiry");
         const grants = await bindings.OAUTH_KV.list({ prefix: key });
         assert.equal(
-          grants.keys.find((k: VendorData) => k.name === key)?.expiration,
+          grants.keys.find((k) => k.name === key)?.expiration,
           undefined,
           "KV must not silently expire a persistent grant",
         );
         const clients = await bindings.OAUTH_KV.list({ prefix: `client:${tokenSet.client_id}` });
         assert.ok(clients.keys.length);
         assert.ok(
-          clients.keys.every((k: VendorData) => k.expiration === undefined),
+          clients.keys.every((k) => k.expiration === undefined),
           "client registration must outlive renewable access tokens",
         );
       }
@@ -516,26 +402,32 @@ test(
             ["set_charging_current", "confirm_inverter_change"].includes(t.name),
           ),
         );
-        const chargingResult = (await c.callTool({
-          name: "get_battery_charging",
-          arguments: { plantId: "test-plant" },
-        })) as VendorData;
+        const chargingResult = toolResult(
+          await c.callTool({
+            name: "get_battery_charging",
+            arguments: { plantId: "test-plant" },
+          }),
+        );
         assert.ok(!chargingResult.isError);
         assert.equal(JSON.parse(chargingResult.content[0]!.text).totalConfiguredChargingAmps, 60);
-        const deniedPrepare = (await c.callTool({
-          name: "prepare_inverter_change",
-          arguments: {
-            deviceSn: "fixture-inverter",
-            setting: "max_charging_current",
-            value: 50,
-          },
-        })) as VendorData;
+        const deniedPrepare = toolResult(
+          await c.callTool({
+            name: "prepare_inverter_change",
+            arguments: {
+              deviceSn: "fixture-inverter",
+              setting: "max_charging_current",
+              value: 50,
+            },
+          }),
+        );
         assert.equal(deniedPrepare.isError, true);
         assert.equal(vendorControls.submissions.length, 0);
-        const r = (await c.callTool({
-          name: "get_grid_status",
-          arguments: { plantId: "test-plant" },
-        })) as VendorData;
+        const r = toolResult(
+          await c.callTool({
+            name: "get_grid_status",
+            arguments: { plantId: "test-plant" },
+          }),
+        );
         assert.equal(r.isError, undefined);
         assert.equal(JSON.parse(r.content[0]!.text).gridOn, true);
         const plant = { plantId: "test-plant" },
@@ -560,7 +452,7 @@ test(
             endDate: stamp().slice(0, 10),
           },
         })) {
-          const result: VendorData = (await c.callTool({ name, arguments: args })) as VendorData;
+          const result = toolResult(await c.callTool({ name, arguments: args }));
           assert.equal(result.isError, undefined, name + ": " + result.content?.[0]?.text);
         }
       } finally {
@@ -601,7 +493,7 @@ test(
         headers: { Authorization: "Bearer " + widget.access_token },
       });
       assert.equal(w.status, 200);
-      const widgetData = (await w.json()) as VendorData;
+      const widgetData = (await w.json()) as Awaited<ReturnType<SolarStore["widget"]>>;
       assert.ok(widgetData.supply);
       assert.equal(widgetData.supply.solarKw, 0.5);
       assert.equal(widgetData.supply.gridKw, 0.1);
@@ -674,14 +566,16 @@ test(
           assert.equal(t!.annotations!.readOnlyHint, false);
           assert.equal(t!.annotations!.destructiveHint, true);
         }
-        const preparedResult = (await writeClient.callTool({
-          name: "prepare_inverter_change",
-          arguments: {
-            deviceSn: "fixture-inverter",
-            setting: "max_charging_current",
-            value: 50,
-          },
-        })) as VendorData;
+        const preparedResult = toolResult(
+          await writeClient.callTool({
+            name: "prepare_inverter_change",
+            arguments: {
+              deviceSn: "fixture-inverter",
+              setting: "max_charging_current",
+              value: 50,
+            },
+          }),
+        );
         assert.equal(preparedResult.isError, undefined);
         const plan = JSON.parse(preparedResult.content[0]!.text);
         assert.equal(plan.before, 60);
@@ -707,7 +601,7 @@ test(
           decision: "apply",
           confirmed: "yes",
         });
-        const postReview = (headers: VendorData, body = apply.toString()) =>
+        const postReview = (headers: Record<string, string>, body = apply.toString()) =>
           call("/controls/review", {
             method: "POST",
             headers: {
@@ -758,10 +652,12 @@ test(
         });
         assert.ok((await repeated.text()).includes("Change unavailable"));
         assert.equal(vendorControls.submissions.length, 1);
-        const result: VendorData = (await writeClient.callTool({
-          name: "get_inverter_change_status",
-          arguments: { changeId: plan.id },
-        })) as VendorData;
+        const result = toolResult(
+          await writeClient.callTool({
+            name: "get_inverter_change_status",
+            arguments: { changeId: plan.id },
+          }),
+        );
         assert.equal(result.isError, undefined);
         const status = JSON.parse(result.content[0]!.text);
         assert.equal(status.state, "verified");
@@ -769,18 +665,22 @@ test(
         assert.equal(status.readBack.value, 50);
         assert.equal(status.readBack.fresh, true);
         assert.equal(status.readBack.matches, true);
-        const direct = (await writeClient.callTool({
-          name: "set_charging_current",
-          arguments: { deviceSn: "fixture-inverter", setting: "max_charging_current", value: 60 },
-        })) as VendorData;
+        const direct = toolResult(
+          await writeClient.callTool({
+            name: "set_charging_current",
+            arguments: { deviceSn: "fixture-inverter", setting: "max_charging_current", value: 60 },
+          }),
+        );
         assert.equal(direct.isError, undefined);
         const directPlan = JSON.parse(direct.content[0]!.text);
         assert.equal(directPlan.state, "submitted");
         assert.equal(vendorControls.submissions.length, 2);
-        const preview = (await writeClient.callTool({
-          name: "prepare_inverter_change",
-          arguments: { deviceSn: "fixture-inverter", setting: "max_charging_current", value: 50 },
-        })) as VendorData;
+        const preview = toolResult(
+          await writeClient.callTool({
+            name: "prepare_inverter_change",
+            arguments: { deviceSn: "fixture-inverter", setting: "max_charging_current", value: 50 },
+          }),
+        );
         const chatPlan = JSON.parse(preview.content[0]!.text);
         const confirmArgs = {
           changeId: chatPlan.id,
@@ -790,23 +690,29 @@ test(
           value: chatPlan.value,
           confirmed: true,
         };
-        const mismatch = (await writeClient.callTool({
-          name: "confirm_inverter_change",
-          arguments: { ...confirmArgs, value: 40 },
-        })) as VendorData;
+        const mismatch = toolResult(
+          await writeClient.callTool({
+            name: "confirm_inverter_change",
+            arguments: { ...confirmArgs, value: 40 },
+          }),
+        );
         assert.equal(mismatch.isError, true);
         assert.equal(vendorControls.submissions.length, 2);
-        const confirmed = (await writeClient.callTool({
-          name: "confirm_inverter_change",
-          arguments: confirmArgs,
-        })) as VendorData;
+        const confirmed = toolResult(
+          await writeClient.callTool({
+            name: "confirm_inverter_change",
+            arguments: confirmArgs,
+          }),
+        );
         assert.equal(confirmed.isError, undefined);
         assert.equal(JSON.parse(confirmed.content[0]!.text).state, "submitted");
         assert.equal(vendorControls.submissions.length, 3);
-        const duplicate = (await writeClient.callTool({
-          name: "confirm_inverter_change",
-          arguments: confirmArgs,
-        })) as VendorData;
+        const duplicate = toolResult(
+          await writeClient.callTool({
+            name: "confirm_inverter_change",
+            arguments: confirmArgs,
+          }),
+        );
         assert.equal(duplicate.isError, true);
         assert.equal(vendorControls.submissions.length, 3);
       } finally {
@@ -836,7 +742,7 @@ test(
         body: refresh.toString(),
       });
       assert.equal(refreshedResponse.status, 200);
-      const renewed = (await refreshedResponse.json()) as VendorData;
+      const renewed = (await refreshedResponse.json()) as Tokens;
       assert.equal(renewed.expires_in, 365 * 86400);
       assert.ok(renewed.refresh_token);
       assert.notEqual(renewed.refresh_token, widget.refresh_token);

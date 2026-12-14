@@ -2,10 +2,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import type { SolarClient, VendorData } from "../src/domain/types.js";
+import type { SolarClient } from "../src/domain/types.js";
 import { FelicityClient, redact } from "../src/services/client.js";
 import { createServer } from "../src/tools/control-tools.js";
-import { fake } from "./helpers/fakes.js";
+import { fake, toolResult } from "./helpers/fakes.js";
 test("Authentication fields never leave nested telemetry objects", () => {
   assert.deepEqual(
     redact({
@@ -19,7 +19,7 @@ test("Authentication fields never leave nested telemetry objects", () => {
 test("Pagination fetches a full second page and caches no truncated fleet", async () => {
   const c = new FelicityClient();
   let calls = 0;
-  c.request = async (_, b) => {
+  c.request = fake<typeof c.request>(async (_: string, b: unknown) => {
     calls++;
     return {
       dataList: Array.from(
@@ -30,7 +30,7 @@ test("Pagination fetches a full second page and caches no truncated fleet", asyn
       ),
       total: 102,
     };
-  };
+  });
   const r = await c.pages("/plant/list_condition_plant");
   assert.equal(r.items.length, 102);
   assert.equal(r.complete, true);
@@ -79,12 +79,14 @@ test("Actual MCP handshake exposes only read tools and propagates failures", asy
     const tools = await c.listTools();
     assert.equal(tools.tools.length, 16);
     assert.ok(tools.tools.every((x) => x.annotations?.readOnlyHint));
-    const r = (await c.callTool({ name: "list_plants", arguments: {} })) as VendorData;
+    const r = toolResult(await c.callTool({ name: "list_plants", arguments: {} }));
     assert.ok(!r.content[0]!.text.includes("password"));
-    const fail = (await c.callTool({
-      name: "get_plant",
-      arguments: { plantId: "no" },
-    })) as VendorData;
+    const fail = toolResult(
+      await c.callTool({
+        name: "get_plant",
+        arguments: { plantId: "no" },
+      }),
+    );
     assert.equal(fail.isError, true);
   } finally {
     await c.close();

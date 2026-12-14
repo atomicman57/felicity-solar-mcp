@@ -19,7 +19,7 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "build": "npm run build:node && npm run cloud:build",
-    "build:node": "tsc -p tsconfig.build.json && cp src/public-key.pem dist/services/public-key.pem && cp src/generator.mjs dist/generator.mjs",
+    "build:node": "tsc -p tsconfig.build.json && cp src/public-key.pem dist/public-key.pem && cp src/generator.mjs dist/generator.mjs",
     "prepack": "npm run build:node"
   },
   "files": [

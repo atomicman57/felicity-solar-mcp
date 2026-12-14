@@ -65,7 +65,7 @@ test(
                 pvTotalPower: "500",
                 acTotalOutActPower: "200",
               };
-            return Response.json({ code: 200, data }) as VendorData;
+            return Response.json({ code: 200, data });
           },
         }),
       ),
@@ -75,15 +75,24 @@ test(
       const stub = bindings.SOLAR_STORE.get(bindings.SOLAR_STORE.idFromName("owner"));
       const first = (await (
         await stub.fetch("https://internal/collect", { method: "POST" })
-      ).json()) as VendorData;
+      ).json()) as { ok: boolean };
       assert.equal(first.ok, true);
       const second = (await (
         await stub.fetch("https://internal/collect", { method: "POST" })
-      ).json()) as VendorData;
+      ).json()) as { ok: boolean };
       assert.equal(second.ok, true);
       assert.equal(logins, 1);
       assert.equal(lists, 2);
-      const status = (await (await stub.fetch("https://internal/status")).json()) as VendorData;
+      const status = (await (await stub.fetch("https://internal/status")).json()) as {
+        sync: {
+          collector: {
+            durationMs: number;
+            budgetLimited: boolean;
+            snapshotSuccesses: number;
+            snapshotFailures: number;
+          };
+        };
+      };
       assert.ok(status.sync.collector.durationMs < 18000);
       assert.equal(status.sync.collector.budgetLimited, false);
       assert.equal(status.sync.collector.snapshotSuccesses, 1);
