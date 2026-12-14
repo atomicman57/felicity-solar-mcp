@@ -117,3 +117,15 @@ string in the app's standard defaults. Empty values are ignored. The default is
 The working directory is the entry's parent. Configure only a trusted local
 JavaScript entry: launching it executes code with the app user's privileges.
 The existing launchd agent takes precedence over this fallback launcher.
+
+Existing installations that relied on the former hardcoded launcher path must
+build the Node entry and set its absolute path before upgrading:
+
+```sh
+defaults write com.blessing.FelicitySolar localServerPath "<path>"
+```
+
+Replace `<path>` with the trusted absolute path to `dist/node/server.js`.
+Restart the app after changing this setting. Missing entries, relative configured
+paths, unavailable Node executables and launch failures produce diagnostics
+without logging the configured path or exception details.

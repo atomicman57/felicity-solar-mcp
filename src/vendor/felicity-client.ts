@@ -222,6 +222,7 @@ export class FelicityClient implements SolarClient {
     body: Record<string, unknown> = {},
     decode?: (row: unknown) => T,
     requiredFields: readonly string[] = [],
+    inventoryKind: "plants" | "devices" | "unknown" = "unknown",
   ): Promise<Page<T>> {
     const all: T[] = [];
     let received = 0;
@@ -253,6 +254,8 @@ export class FelicityClient implements SolarClient {
       if (skipped)
         console.warn(
           JSON.stringify({
+            event: "inventory_row_skipped",
+            kind: inventoryKind,
             skipped,
             fields: [...missing].sort(),
           }),
@@ -273,6 +276,7 @@ export class FelicityClient implements SolarClient {
         {},
         (row) => parseVendor(plantSchema, row, "plant"),
         ["id"],
+        "plants",
       ),
     );
   }
@@ -287,6 +291,7 @@ export class FelicityClient implements SolarClient {
         },
         (row) => parseVendor(deviceSchema, row, "device"),
         ["deviceSn", "deviceType"],
+        "devices",
       ),
     );
   }

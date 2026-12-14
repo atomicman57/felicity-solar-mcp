@@ -25,6 +25,8 @@ test.each(["plants", "devices"] as const)(
     expect(await client[kind]()).toEqual({ items: [valid], complete: true });
     expect(warn).toHaveBeenCalledExactlyOnceWith(
       JSON.stringify({
+        event: "inventory_row_skipped",
+        kind,
         skipped: invalid.length,
         fields: kind === "plants" ? ["id"] : ["deviceSn", "deviceType"],
       }),
